@@ -35,32 +35,32 @@ class AppConstants {
 
   /// SERVER MIGRATION epoch marker. When the stored epoch differs from this
   /// value, startup performs a ONE-TIME silent migration: Quick Access and
-  /// Recent Waypoints are cleared (their buids/puids belonged to the old
-  /// backend) and the disk caches are purged via
+  /// Recent Waypoints are cleared (their buids/puids may belong to a previous
+  /// backend identity) and the disk caches are purged via
   /// `SpaceViewModel.purgeDatasetCaches()`. Quick Access then re-seeds from
-  /// [kDefaultQuickAccessLocations] against the new server's real dataset.
+  /// [kDefaultQuickAccessLocations] against the current server's real dataset.
   ///
   /// Bump this constant whenever the backend identity changes again.
-  static const String datasetEpoch = 'beout-2026-08';
+  static const String datasetEpoch = 'ejustgo-2026-11';
 
   /// Predefined Quick Access locations seeded on first launch.
   ///
   /// Each entry identifies a VERIFIED E-JUST entity resolved against the
-  /// live E-JUST backend (`map.beout.ai`, post-migration). The `buid`
-  /// values are the actual API entity identifiers returned by that
-  /// server's `/api/mapping/space/public` payload — NOT invented — and no
-  /// coordinates are hardcoded.
+  /// live E-JUST backend dataset (verified on a prior compatible E-JUST
+  /// deployment). The `buid` values are actual API entity identifiers returned
+  /// by `/api/mapping/space/public` — NOT invented — and no coordinates are
+  /// hardcoded.
   ///
   /// On first launch only, each default is resolved by its real `buid`
   /// against the spaces already loaded by the application. Only entities
   /// present in the loaded dataset are seeded. A default whose buid is not
   /// present is REPORTED and skipped — never substituted.
   ///
-  /// SERVER MIGRATION NOTE: the previous UCY-backend buids no longer exist
-  /// on map.beout.ai; this list was re-pointed to the new server's real
-  /// entities during the backend migration (Stationery shop dropped — the
-  /// entity does not exist on the new server; B7 and the Administrative
-  /// Building added).
+  /// SERVER MIGRATION NOTE: these buids were re-pointed from the earlier UCY
+  /// backend to verified E-JUST entities during the prior migration. The
+  /// university-hosted server is expected to expose the same dataset/IDs; if a
+  /// buid is absent on the active server, seeding skips it rather than
+  /// substituting a different location.
   static const List<DefaultQuickAccessLocation> kDefaultQuickAccessLocations = [
     DefaultQuickAccessLocation(
       label: 'Library',

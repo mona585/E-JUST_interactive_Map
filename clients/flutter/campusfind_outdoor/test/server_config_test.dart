@@ -18,13 +18,13 @@ import 'package:anyplace_campusfind/views/map_screen.dart'
 
 void main() {
   group('Server configuration (E-JUST backend migration)', () {
-    test('default base URL is the E-JUST server', () {
-      expect(ApiConfig.baseUrl, 'https://map.beout.ai');
-      expect(ApiConfig.serverUrl, 'https://map.beout.ai');
+    test('default base URL is the E-JUST university server', () {
+      expect(ApiConfig.baseUrl, 'https://ejustgo.ejust.edu.eg');
+      expect(ApiConfig.serverUrl, 'https://ejustgo.ejust.edu.eg');
     });
 
     test('E-JUST fallback center replaced the Cyprus centroid', () {
-      // Mean of the six live buildings on map.beout.ai.
+      // Mean of the six live buildings on the verified E-JUST backend dataset.
       expect(SpaceViewModel.defaultCenter.latitude, closeTo(30.859877, 1e-6));
       expect(SpaceViewModel.defaultCenter.longitude, closeTo(29.563241, 1e-6));
     });
@@ -84,7 +84,7 @@ void main() {
         expect(legacyBuids.contains(d.buid), isFalse,
             reason: '${d.label} still points at an old-backend buid');
       }
-      // The six real entities from the map.beout.ai payload are covered.
+      // The six verified E-JUST entities from the backend payload are covered.
       expect(AppConstants.kDefaultQuickAccessLocations.length, 6);
     });
   });

@@ -144,8 +144,8 @@ class CacheService {
     await _setString(AppConstants.prefDatasetEpoch, epoch);
   }
 
-  /// ONE-TIME silent migration for a backend server switch
-  /// (E-JUST SERVER MIGRATION: UCY backend → map.beout.ai).
+  /// ONE-TIME silent migration for a backend server/identity switch
+  /// (e.g. UCY backend → E-JUST deployment, or subsequent official server migration).
   ///
   /// Returns true when a migration was performed. Performed actions:
   ///  * REMOVES the Quick Access key entirely (so the existing first-run

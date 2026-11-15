@@ -4,7 +4,7 @@ import 'package:anyplace_campusfind/config/api_config.dart';
 void main() {
   group('ApiConfig', () {
     test('server URL defaults to the intended E-JUST backend', () {
-      expect(ApiConfig.serverUrl, equals('https://map.beout.ai'));
+      expect(ApiConfig.serverUrl, equals('https://ejustgo.ejust.edu.eg'));
     });
 
     test('OSRM base URL defaults to HTTPS (no cleartext)', () {

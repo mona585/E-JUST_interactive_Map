@@ -1,6 +1,7 @@
 // OPT-IN LIVE INTEGRATION SMOKE TEST.
 //
-// Hits the REAL backend (https://map.beout.ai) to catch contract drift
+// Hits the configured REAL backend (default: https://ejustgo.ejust.edu.eg,
+// overridable via --dart-define=SERVER_URL=...) to catch contract drift
 // (e.g. a changed response shape, a renamed field, a missing E-JUST campus).
 // DISABLED by default so it never runs in normal CI or local `flutter test`.
 // Enable explicitly with:

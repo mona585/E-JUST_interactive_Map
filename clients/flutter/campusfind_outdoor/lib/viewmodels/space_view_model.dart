@@ -61,8 +61,8 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
   // Fallback center used ONLY when the app has no GPS fix and no selection.
   //
   // SERVER MIGRATION: was the Cyprus centroid of the old UCY backend; now
-  // the centroid of the six live E-JUST buildings on map.beout.ai (mean of
-  // the actual /space/public payload coordinates).
+  // the centroid of the six verified E-JUST campus buildings from the live
+  // backend dataset (mean of /api/mapping/space/public coordinates).
   static const LatLng defaultCenter = LatLng(30.859877, 29.563241);
 
   SpaceViewModel({

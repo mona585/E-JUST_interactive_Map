@@ -1,13 +1,12 @@
 # AGENTS.md
 
 E-JUST fork of the Anyplace indoor-navigation platform. Two independent systems share this repo:
-a Scala/Play backend + web suite (`server/`, `clients/web/`), and an **active Flutter Android app**
-(`clients/flutter/anyplace_campusfind`). Current branch: `navigation-app`.
+a Scala/Play backend + web suite (`server/`, `clients/web/`) and an active Flutter Android app (`clients/flutter/anyplace_campusfind`).
 
 ## Flutter app: `clients/flutter/anyplace_campusfind` (active)
 
-Android-first app, hard-coded to the E-JUST campus, backend `https://map.beout.ai`.
-Needs Flutter >=3.44.0 / Dart ^3.12 (`pubspec.lock`). Run from that directory:
+Android-first, hard-coded to the E-JUST campus; backend `https://map.beout.ai` by default.
+Needs Flutter >=3.44.0 / Dart >=3.12.2 (`pubspec.yaml`/`pubspec.lock`). Run from that directory:
 
 ```bash
 flutter pub get
@@ -16,13 +15,13 @@ flutter test
 flutter run
 ```
 
-- Config via `--dart-define` only: `SERVER_URL`, `CAMPUS_CUID`, `CAMPUS_NAME`, `OSRM_URL` (defaults in `lib/config/api_config.dart`). There is no campus picker.
+- Config via `--dart-define` only: `SERVER_URL`, `CAMPUS_CUID`, `CAMPUS_NAME`, `OSRM_URL` (defaults in `lib/config/api_config.dart`). No campus picker.
 - `MAPS_API_KEY` is **not** a Dart define; set it natively in `android/.../AndroidManifest.xml` / iOS `Info.plist`.
-- `lib/` layout: `config/ models/ repositories/ datasources/ services/ providers/ viewmodels/ views/ widgets/ utils/`. The app README's `data/ state/ screens/ ui/` tree is stale.
-- Tests: `flutter test` uses fakes only. The live-backend smoke test is opt-in: `flutter test --dart-define=LIVE_SMOKE=true test/live_integration_smoke_test.dart`.
+- `lib/` layout: `config/ models/ repositories/ datasources/ services/ providers/ viewmodels/ views/ widgets/ utils/` (the app README's `data/ state/ screens/ ui/` tree is stale).
+- Tests: `flutter test` uses fakes only. Live-backend smoke test is opt-in: `flutter test --dart-define=LIVE_SMOKE=true test/live_integration_smoke_test.dart`.
 - `test/*_test.dart.disabled` files are intentionally excluded by the Dart runner — do not rename them to "restore" coverage.
-- Widget tests that mount the map shell must install `FakeGoogleMapsPlatform` from `test/helpers/fake_google_maps_platform.dart` (the real `GoogleMap` has no native renderer in tests).
-- **Trap:** the repo root also contains a stale duplicate Flutter app (`lib/{core,data,state,ui}/`, linux-only, no `android/`). Do not run `flutter` commands from the repo root; use `clients/flutter/anyplace_campusfind`.
+- Widget tests that mount the map shell must install `FakeGoogleMapsPlatform` from `test/helpers/fake_google_maps_platform.dart` (real `GoogleMap` has no native renderer in tests).
+- **Trap:** the repo root also contains a stale duplicate Flutter app (`lib/{core,data,state,ui}/`, `pubspec.yaml`, no `android/`). Do not run `flutter` commands from the repo root; use `clients/flutter/anyplace_campusfind`.
 
 ## Backend: `server/` (Scala 2.13.6 / Play 2.8.8 / MongoDB)
 
@@ -69,7 +68,7 @@ On the Ubuntu VM, `scripts/verify-ubuntu-toolchain.sh [--with-android]` validate
 
 ## Repo notes
 
-- No CI is configured; verification is the manual commands above.
-- The working tree currently has unstaged deletions of retired root docs (`CONTEXT.md`, `CONTRIBUTING.md`, several `*-PLAN.md`/`*-REPORT.md`, `changes/`, `plans/`). Leave them deleted; do not recreate.
+- No CI is configured; verification is the manual commands/scripts above.
 - `.env`, `server/.env`, `clients/.env` are gitignored copies of `.env.example`; `.sdkmanrc` pins `java=17.0.19-tem`.
+- `README.md`/root scripts include legacy setup guidance (`install.sh`, `dev-start.ps1`); trust `AGENTS.md`, `docs/recovery/UBUNTU_22.04_TOOLCHAIN.md`, and executable scripts/config over prose when they conflict.
 - Do not fabricate official DNS, TLS, map keys, or signing material — mark dependent work `EXTERNAL DEPENDENCY`.

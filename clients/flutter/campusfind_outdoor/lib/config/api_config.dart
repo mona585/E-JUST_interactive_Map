@@ -4,11 +4,10 @@ class ApiConfig {
 
   /// Authoritative Anyplace server base URL.
   ///
-  /// E-JUST SERVER MIGRATION: the app now targets the dedicated E-JUST
-  /// deployment (`map.beout.ai`). Verified against the live server
-  /// (spaces / floors / POIs / floorplans probes — see
-  /// docs/ui-ux-redesign/ejust-server-migration-report.md).
-  static const String _defaultBaseUrl = 'https://map.beout.ai';
+  /// E-JUST SERVER MIGRATION: defaults to the official E-JUST university-hosted
+  /// deployment (`ejustgo.ejust.edu.eg`). Overridable at build time via
+  /// `--dart-define=SERVER_URL=...` for compatible deployments/environments.
+  static const String _defaultBaseUrl = 'https://ejustgo.ejust.edu.eg';
 
   /// Server URL, overridable via `--dart-define=SERVER_URL=...`.
   static const String _serverUrl = String.fromEnvironment(

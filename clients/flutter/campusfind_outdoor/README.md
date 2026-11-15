@@ -5,9 +5,10 @@ built on the Anyplace platform. Browse campus buildings, search rooms/places, vi
 floorplans, and get indoor + outdoor directions using GPS and Wi-Fi fingerprint
 positioning.
 
-The app is intentionally connected to the dedicated E-JUST backend
-**`https://map.beout.ai`** and is scoped to the **E-JUST campus**, which is
-**hard-coded** (there is no campus picker / first-launch selection).
+The app is intentionally connected to the official E-JUST university-hosted backend
+**`https://ejustgo.ejust.edu.eg`** by default and is scoped to the **E-JUST campus**, which is
+**hard-coded** (there is no campus picker / first-launch selection). The backend
+base URL remains overridable at build time via `--dart-define=SERVER_URL=...`.
 
 ## Features
 
@@ -48,7 +49,7 @@ The app is configured with `--dart-define` values. All have safe defaults.
 
 | Define | Default | Purpose |
 | --- | --- | --- |
-| `SERVER_URL` | `https://map.beout.ai` | Backend base URL. Override only to point at another Anyplace deployment. |
+| `SERVER_URL` | `https://ejustgo.ejust.edu.eg` | Campus backend base URL. Override only to point at another compatible Anyplace deployment. |
 | `CAMPUS_CUID` | `ejust` | Campus scope. The E-JUST campus is fixed; there is no campus picker. |
 | `CAMPUS_NAME` | `E-JUST` | Display name for the fixed campus. |
 | `OSRM_URL` | *(public OSRM over HTTPS)* | Outdoor-routing endpoint used for cross-building/outdoor legs. |
