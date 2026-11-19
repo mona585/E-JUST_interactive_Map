@@ -6,10 +6,13 @@ import '../models/campus_gate.dart';
 import '../models/floor_model.dart';
 import '../models/navigation_route_model.dart';
 import '../models/poi_model.dart';
+import '../models/position_fix.dart';
+import '../models/route_origin.dart';
 import '../models/space_model.dart';
 import '../models/user_location.dart';
 import '../repositories/cross_building_router.dart';
 import '../services/cache_service.dart';
+import '../utils/route_coverage.dart';
 import 'campus_route_assets.dart';
 
 /// Owns every navigation-route REQUEST against the backend: the
@@ -38,33 +41,23 @@ class CampusRouteCoordinator {
     required List<FloorModel> Function() floors,
     required PoiModel? Function() selectedPoi,
     required UserLocation? Function() currentLocation,
+    PositionFix? Function()? currentFix,
     required void Function(PoiModel target) setDestinationPoi,
     required void Function(SpaceModel space) selectSpaceForNavigation,
     required void Function(FloorModel floor) selectFloorForNavigation,
     required Future<void> Function() loadFloors,
-  }) :
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _assets = assets,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _notify = notify,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _cacheService = cacheService,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _spaces = spaces,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _floors = floors,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _selectedPoi = selectedPoi,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _currentLocation = currentLocation,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _setDestinationPoi = setDestinationPoi,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _selectSpaceForNavigation = selectSpaceForNavigation,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _selectFloorForNavigation = selectFloorForNavigation,
-       // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _loadFloors = loadFloors;
+  })  : _assets = assets,
+        _notify = notify,
+        _cacheService = cacheService,
+        _spaces = spaces,
+        _floors = floors,
+        _selectedPoi = selectedPoi,
+        _currentLocation = currentLocation,
+        _currentFix = currentFix,
+        _setDestinationPoi = setDestinationPoi,
+        _selectSpaceForNavigation = selectSpaceForNavigation,
+        _selectFloorForNavigation = selectFloorForNavigation,
+        _loadFloors = loadFloors;
 
   final CampusRoutingAssets _assets;
   final void Function() _notify;
@@ -73,6 +66,7 @@ class CampusRouteCoordinator {
   final List<FloorModel> Function() _floors;
   final PoiModel? Function() _selectedPoi;
   final UserLocation? Function() _currentLocation;
+  final PositionFix? Function()? _currentFix;
   final void Function(PoiModel target) _setDestinationPoi;
   final void Function(SpaceModel space) _selectSpaceForNavigation;
   final void Function(FloorModel floor) _selectFloorForNavigation;
@@ -84,6 +78,7 @@ class CampusRouteCoordinator {
   String? _navigationRouteErrorMessage;
   String? _navigationDestinationPuid;
   int _navigationRouteRequestId = 0;
+
 
   NavigationRouteStatus get navigationRouteStatus => _navigationRouteStatus;
   NavigationRouteModel? get activeNavigationRoute => _activeNavigationRoute;
@@ -170,29 +165,95 @@ class CampusRouteCoordinator {
   bool isCurrentRouteRequest(int requestId) =>
       requestId == _navigationRouteRequestId;
 
-  /// Requests an OUTDOOR navigation route from the current position to the
-  /// selected POI.
+  /// Captures the latest valid My Location origin at call time.
   ///
-  /// The route terminates at the destination building's outdoor-accessible
-  /// entrance (or directly at the POI when its building is unknown). When the
-  /// user's GPS fix lies inside a building footprint, the route starts at that
-  /// building's nearest outdoor entrance (D2). A clear failure is surfaced —
-  /// never a fabricated interior leg — when no honest outdoor route exists.
-  Future<void> requestRouteToSelectedPoi({LatLng? originOverride}) async {
-    final poi = _selectedPoi();
-    final origin = originOverride ?? _currentLocation()?.latLng;
+  /// Returns null when no valid (non-stale) location is available. The returned
+  /// snapshot is stable and must be reused for the lifetime of an async route
+  /// request so destination loading cannot change the origin.
+  RouteOrigin? captureMyLocationOrigin() {
+    final fix = _currentFix?.call();
+    if (fix != null &&
+        fix.status != PositionFixStatus.stale &&
+        fix.latitude.isFinite &&
+        fix.longitude.isFinite) {
+      return RouteOrigin(
+        point: LatLng(fix.latitude, fix.longitude),
+        mode: RouteOriginMode.myLocation,
+        capturedAt: fix.timestamp,
+        accuracyMeters: fix.accuracy,
+      );
+    }
 
+    // Fallback: accepted current location if available (best-effort).
+    final loc = _currentLocation();
+    if (loc != null) {
+      // Treat as usable only when we have a timestamped position; callers that
+      // require stricter quality should check fix availability explicitly.
+      return RouteOrigin(
+        point: loc.latLng,
+        mode: RouteOriginMode.myLocation,
+        capturedAt: loc.timestamp,
+        accuracyMeters: loc.accuracy,
+      );
+    }
+    return null;
+  }
+
+  /// Captures the logical origin for a route request.
+  ///
+  /// [routeOrigin] takes precedence. If omitted, [originOverride] is treated as
+  /// a manual/explicit start coordinate (preserving existing call sites such as
+  /// "start from building" directions). If neither is provided, the latest
+  /// valid current GPS fix is captured at request time as My Location.
+  ///
+  /// Returns null and records a user-facing error state when a My Location
+  /// request cannot obtain a valid position.
+  RouteOrigin? _resolveRequestOrigin({
+    RouteOrigin? routeOrigin,
+    LatLng? originOverride,
+  }) {
+    if (routeOrigin != null) {
+      // A pre-captured My Location origin is trusted as the stable snapshot for
+      // this request; do not replace it. Manual origins are always preserved.
+      return routeOrigin;
+    }
+    if (originOverride != null) {
+      return RouteOrigin(
+        point: originOverride,
+        mode: RouteOriginMode.manual,
+        capturedAt: DateTime.now(),
+      );
+    }
+
+    final captured = captureMyLocationOrigin();
+    if (captured == null) {
+      _navigationRouteStatus = NavigationRouteStatus.error;
+      _navigationRouteErrorMessage =
+          'Current location is unavailable or invalid. Enable GPS and try again.';
+      _notify();
+      return null;
+    }
+    return captured;
+  }
+
+  /// Requests an OUTDOOR navigation route from the captured logical origin to
+  /// the selected POI.
+  ///
+  /// The route preserves the logical origin: for My Location this is the
+  /// captured GPS fix at request time; for manual origin it is the exact
+  /// selected coordinate. When My Location is classified inside a building
+  /// footprint, the composed route must include an explicit connector from the
+  /// actual GPS position to the resolved outdoor entrance — the GPS origin is
+  /// never silently discarded. A clear failure is surfaced when no valid
+  /// connected outdoor route exists.
+  Future<void> requestRouteToSelectedPoi({
+    LatLng? originOverride,
+    RouteOrigin? routeOrigin,
+  }) async {
+    final poi = _selectedPoi();
     if (poi == null) {
       _navigationRouteStatus = NavigationRouteStatus.error;
       _navigationRouteErrorMessage = 'Select a POI first.';
-      _notify();
-      return;
-    }
-
-    if (origin == null) {
-      _navigationRouteStatus = NavigationRouteStatus.error;
-      _navigationRouteErrorMessage =
-          'Current location is unavailable. Center on your location first.';
       _notify();
       return;
     }
@@ -203,6 +264,12 @@ class CampusRouteCoordinator {
     _navigationDestinationPuid = poi.puid;
     _notify();
 
+    final resolvedOrigin = _resolveRequestOrigin(
+      routeOrigin: routeOrigin,
+      originOverride: originOverride,
+    );
+    if (resolvedOrigin == null) return;
+
     // Save to recent waypoints
     _cacheService?.addRecentWaypoint(poi.puid);
 
@@ -210,12 +277,14 @@ class CampusRouteCoordinator {
 
     if (targetSpace != null) {
       debugPrint(
-        '[SpaceViewModel] POI outdoor route: '
-        '${poi.name} in ${targetSpace.name}',
+        '[CampusRouteCoordinator] POI outdoor route: '
+        '${poi.name} in ${targetSpace.name} '
+        '(origin=${resolvedOrigin.mode.name})',
       );
       try {
         final route = await _assets.crossBuildingRouter.composeRoute(
-          userLocation: origin,
+          userLocation: resolvedOrigin.point,
+          originMode: resolvedOrigin.mode,
           targetSpace: targetSpace,
           allBuildings: _spaces(),
         );
@@ -235,16 +304,17 @@ class CampusRouteCoordinator {
       } catch (e) {
         if (requestId != _navigationRouteRequestId) return;
         debugPrint(
-          '[SpaceViewModel] outdoor compose failed — direct outdoor path: $e',
+          '[CampusRouteCoordinator] outdoor compose failed — direct outdoor path: $e',
         );
-        // Fall through to the guaranteed outdoor planner cascade.
+        // Fall through to the direct outdoor planner cascade.
       }
     }
 
     if (requestId != _navigationRouteRequestId) return;
     final route = await _buildDirectOutdoorRoute(
-      from: origin,
+      from: resolvedOrigin,
       to: poi.latLng,
+      destinationIsGate: false,
     );
     if (requestId != _navigationRouteRequestId ||
         _selectedPoi()?.puid != poi.puid) {
@@ -253,42 +323,40 @@ class CampusRouteCoordinator {
     _adoptComposedRoute(route);
   }
 
-  /// Requests an OUTDOOR route to [targetSpace] from the user's current
-  /// location, or from [originOverride] when a custom start point (a building
-  /// the user picked) was chosen.
+  /// Requests an OUTDOOR route to [targetSpace] from the captured logical
+  /// origin (My Location snapshot or manual selected coordinate).
   ///
-  /// The route terminates at the building's outdoor-accessible entrance;
-  /// originating inside a footprint starts the route at that building's
-  /// nearest entrance the same way. A clear failure is surfaced when no honest
-  /// outdoor route exists.
+  /// The route preserves the logical origin. When My Location is inside a
+  /// building footprint, the composed route includes an explicit connector from
+  /// the actual GPS position to the resolved outdoor entrance. A clear failure
+  /// is surfaced when no valid connected outdoor route exists.
   Future<void> requestRouteToBuilding(
     SpaceModel targetSpace, {
     LatLng? originOverride,
+    RouteOrigin? routeOrigin,
   }) async {
-    final origin = originOverride ?? _currentLocation()?.latLng;
-
-    if (origin == null) {
-      _navigationRouteStatus = NavigationRouteStatus.error;
-      _navigationRouteErrorMessage =
-          'Current location is unavailable. Center on your location first.';
-      _notify();
-      return;
-    }
-
-    debugPrint(
-      '[SpaceViewModel] requestRouteToBuilding: ${targetSpace.name} '
-      '(buid: ${targetSpace.buid}, origin: ${origin.latitude},${origin.longitude})',
-    );
-
     final int requestId = ++_navigationRouteRequestId;
     _navigationRouteStatus = NavigationRouteStatus.loading;
     _navigationRouteErrorMessage = null;
     _navigationDestinationPuid = null;
     _notify();
 
+    final resolvedOrigin = _resolveRequestOrigin(
+      routeOrigin: routeOrigin,
+      originOverride: originOverride,
+    );
+    if (resolvedOrigin == null) return;
+
+    debugPrint(
+      '[CampusRouteCoordinator] requestRouteToBuilding: ${targetSpace.name} '
+      '(buid: ${targetSpace.buid}, origin=${resolvedOrigin.mode.name} '
+      '${resolvedOrigin.point.latitude},${resolvedOrigin.point.longitude})',
+    );
+
     try {
       final route = await _assets.crossBuildingRouter.composeRoute(
-        userLocation: origin,
+        userLocation: resolvedOrigin.point,
+        originMode: resolvedOrigin.mode,
         targetSpace: targetSpace,
         allBuildings: _spaces(),
       );
@@ -305,16 +373,17 @@ class CampusRouteCoordinator {
     } catch (e) {
       if (requestId != _navigationRouteRequestId) return;
       debugPrint(
-        '[SpaceViewModel] requestRouteToBuilding compose failed — '
+        '[CampusRouteCoordinator] requestRouteToBuilding compose failed — '
         'direct outdoor path: $e',
       );
-      // Fall through to the guaranteed outdoor planner cascade.
+      // Fall through to the direct outdoor planner cascade.
     }
 
     if (requestId != _navigationRouteRequestId) return;
     final route = await _buildDirectOutdoorRoute(
-      from: origin,
+      from: resolvedOrigin,
       to: targetSpace.latLng,
+      destinationIsGate: false,
     );
     if (requestId != _navigationRouteRequestId) return;
     _adoptComposedRoute(route);
@@ -324,86 +393,56 @@ class CampusRouteCoordinator {
   /// (from `university gates.kmz`) as the destination.
   ///
   /// A gate is an outdoor, campus-scoped destination — no building/floor/POI
-  /// layer is involved. This reuses the existing outdoor routing cascade
-  /// (custom road graph → hybrid → OSRM-to-custom → OSRM) so the route follows
-  /// the campus road network wherever the gate is graph-connected.
-  ///
-  /// IMPORTANT (gate policy separation): the selected [gate] IS the
-  /// destination and is deliberately NOT passed as a `gateEntry` to
-  /// [RoutingService.buildOsrmToCustomRoute] — so the preferred automatic
-  /// entry gate (G2)
-  /// is never forced as an intermediate point. Routing to a gate never changes
-  /// the routing policy.
-  Future<bool> requestRouteToGate(CampusGate gate) async {
-    final currentLocation = _currentLocation();
-
-    if (currentLocation == null) {
-      _navigationRouteStatus = NavigationRouteStatus.error;
-      _navigationRouteErrorMessage =
-          'Current location is unavailable. Center on your location first.';
-      _notify();
-      return false;
-    }
-
-    final destLatLng = LatLng(gate.latitude, gate.longitude);
-    final fromLatLng = currentLocation.latLng;
-
-    debugPrint(
-      '[SpaceViewModel] requestRouteToGate: ${gate.id} '
-      '(destination: ${gate.latitude},${gate.longitude}, '
-      'user GPS: ${currentLocation.latitude},${currentLocation.longitude})',
-    );
-
+  /// layer is involved. The route starts from the captured valid My Location
+  /// fix (or a manual origin if ever provided by callers). The selected [gate]
+  /// is the destination and is deliberately NOT passed as a `gateEntry` to
+  /// force a preferred entry gate as an intermediate point.
+  Future<bool> requestRouteToGate(
+    CampusGate gate, {
+    LatLng? originOverride,
+    RouteOrigin? routeOrigin,
+  }) async {
     final int requestId = ++_navigationRouteRequestId;
     _navigationRouteStatus = NavigationRouteStatus.loading;
     _navigationRouteErrorMessage = null;
     _navigationDestinationPuid = null;
     _notify();
 
-    List<LatLng>? outdoorPath;
+    final resolvedOrigin = _resolveRequestOrigin(
+      routeOrigin: routeOrigin,
+      originOverride: originOverride,
+    );
+    if (resolvedOrigin == null) return false;
 
-    // Outdoor cascade: custom → hybrid → OSRM→custom → OSRM (extracted).
-    // No gateEntry is supplied — the gate IS the destination, so the preferred
-    // entry gate is never forced as an intermediate point (gate policy
-    // separation).
-    outdoorPath = await _assets.outdoorRoutePlanner.resolveOutdoorPath(
-      from: fromLatLng,
+    final destLatLng = LatLng(gate.latitude, gate.longitude);
+    final fromLatLng = resolvedOrigin.point;
+
+    debugPrint(
+      '[CampusRouteCoordinator] requestRouteToGate: ${gate.id} '
+      '(destination: ${gate.latitude},${gate.longitude}, '
+      'origin=${resolvedOrigin.mode.name} '
+      '${fromLatLng.latitude},${fromLatLng.longitude})',
+    );
+
+    final route = await _buildDirectOutdoorRoute(
+      from: resolvedOrigin,
       to: destLatLng,
-      gateEntry: null,
+      destinationIsGate: true,
     );
     if (requestId != _navigationRouteRequestId) return false;
 
-    if (outdoorPath.length < 2) {
-      _navigationRouteStatus = NavigationRouteStatus.error;
-      _activeNavigationRoute = null;
-      _navigationRouteErrorMessage =
-          'Could not build a route to gate ${gate.id}.';
-      debugPrint('[SpaceViewModel] requestRouteToGate: no outdoor path found');
-      _notify();
+    _adoptComposedRoute(route);
+    if (_navigationRouteStatus != NavigationRouteStatus.ready) {
+      debugPrint('[CampusRouteCoordinator] requestRouteToGate: unavailable');
       return false;
     }
-    final outdoorPoints = <NavigationRoutePoint>[
-      for (final pt in outdoorPath)
-        NavigationRoutePoint.outdoor(
-          latitude: pt.latitude,
-          longitude: pt.longitude,
-        ),
-    ];
-
-    final route = NavigationRouteModel.hybrid(
-      outdoorPoints: outdoorPoints,
-      indoorRoute: null,
-    );
-
-    _navigationRouteStatus = NavigationRouteStatus.ready;
-    _activeNavigationRoute = route;
-    _navigationRouteErrorMessage = null;
-    _notify();
 
     debugPrint(
-      '[SpaceViewModel] requestRouteToGate: ${route.points.length} outdoor points',
+      '[CampusRouteCoordinator] requestRouteToGate: '
+      '${_activeNavigationRoute?.points.length ?? 0} points '
+      '(${_activeNavigationRoute?.provenance.name})',
     );
-    return route.hasRenderablePath;
+    return _activeNavigationRoute?.hasRenderablePath ?? false;
   }
 
   /// Retarget support (MASTER PLAN PHASE 4).
@@ -451,68 +490,94 @@ class CampusRouteCoordinator {
     return ok;
   }
 
-  /// Stores a freshly composed outdoor route, or records a truthful failure
-  /// when it carries no renderable geometry.
+  /// Stores a freshly composed route, or records a truthful unavailable/error
+  /// state when no valid connected route can be produced.
   void _adoptComposedRoute(NavigationRouteModel route) {
-    if (!route.hasRenderablePath) {
+    final unusable = !route.hasRenderablePath ||
+        route.status == RouteModelStatus.error ||
+        route.provenance == RouteProvenance.unavailable;
+    if (unusable) {
       _navigationRouteStatus = NavigationRouteStatus.unsupported;
       _activeNavigationRoute = null;
       _navigationRouteErrorMessage =
-          'No outdoor route found to the destination.';
+          route.diagnostic ??
+          route.partialRouteWarning ??
+          'No valid connected route could be found to the destination.';
       _notify();
       return;
     }
+
+    // A "partial" route is only acceptable when it represents a valid connected
+    // road route with an explicit limitation/warning (never a fabricated or
+    // disconnected straight-line approximation presented as a road route).
     _navigationRouteStatus = NavigationRouteStatus.ready;
     _activeNavigationRoute = route;
-    // D6: a partial route's warning lives on the route model, never in the
-    // error field.
     _navigationRouteErrorMessage = null;
     _notify();
   }
 
-  /// Builds an outdoor-only route straight from the preserved outdoor cascade
-  /// (KMZ → hybrid → OSRM→custom → OSRM). Degrades to an explicitly-flagged
-  /// approximate straight line (partial + warning) when the cascade yields no
-  /// path — a visible degraded state, never a silent success.
+  /// Builds a direct outdoor route from the preserved outdoor cascade with
+  /// policy-aware source selection and provenance.
+  ///
+  /// - Inside campus: prefer MyMap graph coverage/connections.
+  /// - Outside campus: allow external road routing.
+  /// - Crossing boundary: allow hybrid routing only when a valid connection
+  ///   between networks exists.
+  ///
+  /// Never fabricates a straight-line road route. Returns an unavailable route
+  /// model with diagnostics when no valid connected route can be constructed.
   Future<NavigationRouteModel> _buildDirectOutdoorRoute({
-    required LatLng from,
+    required RouteOrigin from,
     required LatLng to,
+    required bool destinationIsGate,
   }) async {
-    final path = await _assets.outdoorRoutePlanner.resolveOutdoorPath(
-      from: from,
-      to: to,
-      gateEntry: _assets.preferredGate(),
+    final fromPoint = from.point;
+    final repo = _assets.customRouteRepository;
+    final originCov = RouteCoverage.classifyPoint(fromPoint, repo);
+    final destCov = RouteCoverage.classifyPoint(to, repo);
+    final journey = RouteCoverage.classifyJourney(
+      origin: originCov,
+      destination: destCov,
     );
 
-    if (path.length >= 2) {
+    // Delegate to planner/cascade which must return a validated path+provenance
+    // result (no straight-line fabrication). Gate destinations must not force a
+    // preferred gate as an intermediate entry point.
+    final planned = await _assets.outdoorRoutePlanner.resolveOutdoorPathDetailed(
+      from: fromPoint,
+      to: to,
+      gateEntry: destinationIsGate ? null : _assets.preferredGate(),
+      originCoverage: originCov,
+      destinationCoverage: destCov,
+      journey: journey,
+    );
+
+    if (planned.isUnavailable || planned.points.length < 2) {
       return NavigationRouteModel.hybrid(
-        outdoorPoints: [
-          for (final pt in path)
-            NavigationRoutePoint.outdoor(
-              latitude: pt.latitude,
-              longitude: pt.longitude,
-            ),
-        ],
+        outdoorPoints: const [],
         indoorRoute: null,
+        status: RouteModelStatus.error,
+        provenance: RouteProvenance.unavailable,
+        diagnostic: planned.diagnostic ??
+            'No valid connected route could be found (${journey.name}).',
       );
     }
 
     return NavigationRouteModel.hybrid(
       outdoorPoints: [
-        NavigationRoutePoint.outdoor(
-          latitude: from.latitude,
-          longitude: from.longitude,
-        ),
-        NavigationRoutePoint.outdoor(
-          latitude: to.latitude,
-          longitude: to.longitude,
-        ),
+        for (final pt in planned.points)
+          NavigationRoutePoint.outdoor(
+            latitude: pt.latitude,
+            longitude: pt.longitude,
+          ),
       ],
       indoorRoute: null,
-      status: RouteModelStatus.partial,
-      partialRouteWarning: 'Outdoor routing unavailable — following an '
-          'approximate straight-line path. You may need to navigate manually '
-          'for this leg.',
+      status: planned.partial
+          ? RouteModelStatus.partial
+          : RouteModelStatus.ready,
+      partialRouteWarning: planned.warning,
+      provenance: planned.provenance,
+      diagnostic: planned.diagnostic,
     );
   }
 }

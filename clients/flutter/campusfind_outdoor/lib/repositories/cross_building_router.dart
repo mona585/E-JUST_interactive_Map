@@ -9,12 +9,15 @@ import '../models/campus_gate.dart';
 import '../models/floor_model.dart';
 import '../models/navigation_route_model.dart';
 import '../models/poi_model.dart';
+import '../models/route_origin.dart';
 import '../models/route_segment.dart';
 import '../models/space_model.dart';
 import '../utils/poi_classification.dart';
+import '../utils/route_coverage.dart';
 import 'campus_gate_repository.dart';
 import 'custom_route_repository.dart';
 import 'navigation_repository.dart';
+import '../services/outdoor_route_planner.dart';
 
 /// Orchestrates OUTDOOR-ONLY route composition.
 ///
@@ -61,6 +64,9 @@ class CrossBuildingRouter {
   /// orchestrator never touches the API client directly.
   final NavigationRepository navigationRepository;
 
+  /// Central outdoor path resolver/policy engine (preferred when available).
+  final OutdoorRoutePlanner? outdoorRoutePlanner;
+
   CrossBuildingRouter({
     required this.loadFloorsForBuilding,
     required this.loadPois,
@@ -68,78 +74,103 @@ class CrossBuildingRouter {
     required this.navigationRepository,
     this.customRouteRepository,
     this.campusGateRepository,
+    this.outdoorRoutePlanner,
   });
 
-  /// Composes an OUTDOOR-ONLY route from [userLocation] to [targetSpace].
+  /// Composes an OUTDOOR route from [userLocation] to [targetSpace].
   ///
-  /// The journey is a single outdoor walking leg (campus road graph / OSRM)
-  /// that terminates at the destination building's outdoor-accessible
-  /// entrance. No indoor leg is ever produced.
+  /// The logical origin is always preserved:
+  /// - [RouteOriginMode.manual]: [userLocation] is the exact selected
+  ///   coordinate and is never replaced by GPS or by a building entrance.
+  /// - [RouteOriginMode.myLocation]: [userLocation] is the captured GPS fix at
+  ///   request time. If it is classified inside a building footprint, the route
+  ///   includes an explicit connector segment from that GPS position to the
+  ///   resolved outdoor-accessible entrance, and outdoor routing proceeds from
+  ///   the entrance. The GPS origin is never silently discarded.
   ///
-  /// Origin policy (CP-8 / D2): when the user's position is classified inside
-  /// a building footprint, the outdoor route STARTS at that building's nearest
-  /// outdoor-accessible entrance — never at the interior coordinate. If the
-  /// user is inside a building with no resolvable entrance, an
-  /// [OutdoorRouteException] is thrown so the caller can surface a clear
-  /// failure instead of fabricating an interior origin.
-  ///
-  /// Same-building (user already inside the destination building): the only
-  /// honest outdoor destination is the building's own entrance. When the
-  /// resolved origin and destination entrances coincide there is no outdoor
-  /// leg to travel, so an [OutdoorRouteException] is thrown with a clear
-  /// message.
+  /// The outdoor leg follows the MyMap/custom road graph wherever a valid
+  /// connected path exists. External road routing may be used for appropriate
+  /// outside-campus/uncovered sections or hybrid boundary crossings only when a
+  /// valid connection is established. Disconnected or fabricated straight-line
+  /// road approximations are rejected.
   Future<NavigationRouteModel> composeRoute({
     required LatLng userLocation,
     required SpaceModel targetSpace,
     required List<SpaceModel> allBuildings,
+    RouteOriginMode originMode = RouteOriginMode.myLocation,
   }) async {
-    final userBuilding = await _findBuildingAtLocation(
-      userLocation,
-      allBuildings,
-    );
-
-    // ── Origin resolution (D2) ──
-    final LatLng startOutdoor;
+    final logicalOrigin = userLocation;
+    SpaceModel? userBuilding;
     PoiModel? originEntrance;
-    if (userBuilding != null) {
-      originEntrance = await _selectExitPoi(userBuilding, userLocation);
+
+    // Detect building containment for My Location only. Manual origins must
+    // remain the exact selected coordinate (never relocated to an entrance).
+    if (originMode == RouteOriginMode.myLocation) {
+      userBuilding = await _findBuildingAtLocation(
+        logicalOrigin,
+        allBuildings,
+      );
+    }
+
+    LatLng outdoorStart = logicalOrigin;
+    RouteSegment? originConnector;
+
+    if (originMode == RouteOriginMode.myLocation && userBuilding != null) {
+      originEntrance = await _selectExitPoi(userBuilding, logicalOrigin);
       if (originEntrance == null) {
         throw OutdoorRouteException(
-          'Cannot start an outdoor route from inside ${userBuilding.name}: '
-          'no outdoor entrance is available.',
+          'Cannot build an outdoor route from inside ${userBuilding.name}: '
+          'no outdoor-accessible entrance is available for a valid exit '
+          'connection.',
         );
       }
       debugPrint(
-        '[CrossBuildingRouter] Origin entrance: ${originEntrance.name} '
-        '(${userBuilding.name})',
+        '[CrossBuildingRouter] Origin inside ${userBuilding.name}; '
+        'explicit connector to entrance ${originEntrance.name}',
       );
-      startOutdoor = originEntrance.latLng;
-    } else {
-      // User is outdoors — start the outdoor route from the GPS position.
-      startOutdoor = userLocation;
+      outdoorStart = originEntrance.latLng;
+      if (logicalOrigin.latitude != outdoorStart.latitude ||
+          logicalOrigin.longitude != outdoorStart.longitude) {
+        // Explicit connector from the preserved GPS origin to the outdoor
+        // entrance. Represented as outdoor geometry (not indoor routing).
+        originConnector = RouteSegment.outdoor(
+          points: [logicalOrigin, outdoorStart],
+          buildingId: userBuilding.buid,
+          instruction:
+              'Proceed from your current location to ${originEntrance.name}',
+        );
+      }
     }
 
     // ── Destination entrance resolution ──
     final entranceResult = await _selectEntrancePoi(
-      exitPoint: startOutdoor,
+      exitPoint: outdoorStart,
       targetSpace: targetSpace,
     );
     final entrancePoi = entranceResult.poi;
 
-    // Same-building: the user is inside the destination building. Without
-    // indoor routing the route can only deliver them to the building's
-    // entrance. If origin and destination entrances coincide there is no
-    // outdoor leg to travel — refuse with a clear, truthful message.
     final bool sameBuilding =
         userBuilding != null && userBuilding.buid == targetSpace.buid;
     if (sameBuilding) {
       if (entrancePoi == null) {
         throw OutdoorRouteException(
           'No outdoor entrance is available for ${targetSpace.name}. '
-          'Outdoor navigation ends at the building entrance.',
+          'Cannot create a valid connected route to the building entrance.',
         );
       }
-      if (originEntrance!.puid == entrancePoi.puid) {
+      // If already effectively at the destination entrance, a valid route is
+      // just the explicit connector from the actual GPS origin to that entrance.
+      if (originEntrance != null &&
+          originEntrance.puid == entrancePoi.puid &&
+          originConnector != null) {
+        return NavigationRouteModel.fromSegments(
+          segments: [originConnector],
+          status: RouteModelStatus.ready,
+          provenance: RouteProvenance.myMap,
+          diagnostic: 'Explicit connector to building entrance.',
+        );
+      }
+      if (originEntrance != null && originEntrance.puid == entrancePoi.puid) {
         throw OutdoorRouteException(
           'You are already at the ${targetSpace.name} entrance. '
           'Outdoor navigation ends at the building entrance.',
@@ -154,46 +185,102 @@ class CrossBuildingRouter {
       '(score: ${entranceResult.score.toStringAsFixed(1)})',
     );
 
-    final warnings = <String>[];
+    final diagnostics = <String>[];
 
     // ── Outdoor leg ──
-    final outdoorSegment = await _generateOutdoorSegment(
-      exitPoint: startOutdoor,
-      entrancePoint: entrancePoint,
-      targetBuid: targetSpace.buid,
-      warnings: warnings,
-    );
+    RouteSegment? outdoorSegment;
+    RouteProvenance outdoorProvenance = RouteProvenance.myMap;
 
-    final segments = <RouteSegment>[
-      ?outdoorSegment,
-    ];
-
-    if (segments.isEmpty) {
-      throw const OutdoorRouteException(
-        'Could not generate an outdoor walking route.',
+    final planner = outdoorRoutePlanner;
+    final customRepo = customRouteRepository;
+    if (planner != null && customRepo != null) {
+      final fromCov = RouteCoverage.classifyPoint(outdoorStart, customRepo);
+      final toCov = RouteCoverage.classifyPoint(entrancePoint, customRepo);
+      final planned = await planner.resolveOutdoorPathDetailed(
+        from: outdoorStart,
+        to: entrancePoint,
+        gateEntry: campusGateRepository?.preferredGate(),
+        originCoverage: fromCov,
+        destinationCoverage: toCov,
+        journey: RouteCoverage.classifyJourney(
+          origin: fromCov,
+          destination: toCov,
+        ),
       );
+      if (planned.isUnavailable || planned.points.length < 2) {
+        throw OutdoorRouteException(
+          planned.diagnostic ??
+              'No valid connected outdoor route could be generated.',
+        );
+      }
+      outdoorSegment = RouteSegment.outdoor(
+        points: planned.points,
+        buildingId: targetSpace.buid,
+        instruction: planned.provenance == RouteProvenance.external
+            ? 'Walk to destination building (external route)'
+            : planned.provenance == RouteProvenance.mixed
+                ? 'Walk to destination building (campus connection)'
+                : 'Walk to destination building (campus route)',
+        distance: _computePathDistance(planned.points),
+      );
+      outdoorProvenance = planned.provenance;
+      if (planned.diagnostic != null && planned.diagnostic!.isNotEmpty) {
+        diagnostics.add(planned.diagnostic!);
+      }
+    } else {
+      final warnings = <String>[];
+      final legacy = await _generateOutdoorSegment(
+        exitPoint: outdoorStart,
+        entrancePoint: entrancePoint,
+        targetBuid: targetSpace.buid,
+        warnings: warnings,
+        diagnostics: diagnostics,
+      );
+      outdoorSegment = legacy?.segment;
+      if (outdoorSegment == null || outdoorSegment.isEmpty) {
+        throw OutdoorRouteException(
+          diagnostics.isNotEmpty
+              ? diagnostics.join('; ')
+              : (legacy?.diagnostic ??
+                  'No valid connected outdoor route could be generated.'),
+        );
+      }
+      // Policy: straight-line/disconnected approximations are not valid road routes.
+      if (outdoorSegment.isIncomplete) {
+        throw OutdoorRouteException(
+          warnings.isNotEmpty
+              ? warnings.join('; ')
+              : 'No valid connected outdoor route could be generated.',
+        );
+      }
+      outdoorProvenance = legacy?.provenance ?? RouteProvenance.external;
+      if (legacy?.diagnostic != null && legacy!.diagnostic!.isNotEmpty) {
+        diagnostics.add(legacy.diagnostic!);
+      }
     }
 
-    final validSegments = segments.where((s) => !s.isEmpty).toList();
+    final segments = <RouteSegment>[
+      ?originConnector,
+      outdoorSegment,
+    ];
 
-    final hasIncomplete = validSegments.any((s) => s.isIncomplete);
-    final status = hasIncomplete
-        ? RouteModelStatus.partial
-        : RouteModelStatus.ready;
-    final warning = hasIncomplete
-        ? 'Route incomplete — ${warnings.join("; ")}. '
-              'You may need to navigate manually for part of the journey.'
-        : null;
-
-    debugPrint(
-      '[CrossBuildingRouter] Route: ${validSegments.length} segments, '
-      'status: $status',
-    );
+    // Preserve actual road-route provenance; an explicit origin connector does
+    // not turn a MyMap road leg into a different source.
+    final RouteProvenance provenance;
+    if (originConnector != null && outdoorProvenance == RouteProvenance.myMap) {
+      provenance = RouteProvenance.myMapHybrid;
+    } else if (originConnector != null &&
+        outdoorProvenance == RouteProvenance.myMapHybrid) {
+      provenance = RouteProvenance.myMapHybrid;
+    } else {
+      provenance = outdoorProvenance;
+    }
 
     return NavigationRouteModel.fromSegments(
-      segments: validSegments,
-      status: status,
-      partialRouteWarning: warning,
+      segments: segments,
+      status: RouteModelStatus.ready,
+      provenance: provenance,
+      diagnostic: diagnostics.isNotEmpty ? diagnostics.join('; ') : null,
     );
   }
 
@@ -461,32 +548,33 @@ class CrossBuildingRouter {
 
   /// Generates an outdoor walking segment from exit to entrance.
   ///
-  /// Uses a multi-tier approach:
-  /// 1. Pure custom KMZ route (both endpoints near graph vertices)
-  /// 2. Hybrid custom route (edge-snap both endpoints)
-  /// 3. OSRM to nearest custom vertex + custom route to destination
-  /// 4. OSRM route with custom tail splice
-  /// 5. OSRM-only fallback
-  Future<RouteSegment?> _generateOutdoorSegment({
+  /// Legacy no-planner fallback. Prefers MyMap/custom graph routes and valid
+  /// connected external hybrids/splices; never returns a fabricated
+  /// straight-line approximation as a valid road route.
+  Future<_OutdoorLegResult?> _generateOutdoorSegment({
     required LatLng exitPoint,
     required LatLng entrancePoint,
     required String targetBuid,
     required List<String> warnings,
+    List<String>? diagnostics,
   }) async {
     final customRepo = customRouteRepository;
 
-    // ── Tier 1: Pure custom graph routing ──
+    // ── Tier 1: Pure custom/edge-aware MyMap routing ──
     if (customRepo != null && customRepo.isLoaded) {
       final customPath = customRepo.findRoute(exitPoint, entrancePoint);
       if (customPath.length >= 2) {
         debugPrint(
           '[CrossBuildingRouter] Outdoor: pure custom route (${customPath.length} points)',
         );
-        return RouteSegment.outdoor(
-          points: customPath,
-          buildingId: targetBuid,
-          instruction: 'Walk to destination building (campus route)',
-          distance: _computePathDistance(customPath),
+        return _OutdoorLegResult(
+          segment: RouteSegment.outdoor(
+            points: customPath,
+            buildingId: targetBuid,
+            instruction: 'Walk to destination building (campus route)',
+            distance: _computePathDistance(customPath),
+          ),
+          provenance: RouteProvenance.myMap,
         );
       }
     }
@@ -502,19 +590,19 @@ class CrossBuildingRouter {
         debugPrint(
           '[CrossBuildingRouter] Outdoor: hybrid custom route (${hybridPath.length} points)',
         );
-        return RouteSegment.outdoor(
-          points: hybridPath,
-          buildingId: targetBuid,
-          instruction: 'Walk to destination building (campus route)',
-          distance: _computePathDistance(hybridPath),
+        return _OutdoorLegResult(
+          segment: RouteSegment.outdoor(
+            points: hybridPath,
+            buildingId: targetBuid,
+            instruction: 'Walk to destination building (campus route)',
+            distance: _computePathDistance(hybridPath),
+          ),
+          provenance: RouteProvenance.myMapHybrid,
         );
       }
     }
 
-    // ── Tier 3: OSRM to nearest custom vertex + custom to destination ──
-    // This is the KEY tier for campus navigation:
-    // OSRM handles the public road to the campus edge,
-    // then custom routes handle the campus roads to the building.
+    // ── Tier 3: OSRM to valid campus entry + connected custom route ──
     if (customRepo != null && customRepo.isLoaded) {
       final gate = campusGateRepository?.preferredGate();
       final combinedPath = await _buildOsrmToCustomRoute(
@@ -528,16 +616,20 @@ class CrossBuildingRouter {
           '[CrossBuildingRouter] Outdoor: OSRM→Custom route '
           '(${combinedPath.length} points)',
         );
-        return RouteSegment.outdoor(
-          points: combinedPath,
-          buildingId: targetBuid,
-          instruction: 'Walk to destination building (campus route)',
-          distance: _computePathDistance(combinedPath),
+        return _OutdoorLegResult(
+          segment: RouteSegment.outdoor(
+            points: combinedPath,
+            buildingId: targetBuid,
+            instruction: 'Walk to destination building (campus connection)',
+            distance: _computePathDistance(combinedPath),
+          ),
+          provenance: RouteProvenance.mixed,
+          diagnostic: 'External routing connected to MyMap campus network.',
         );
       }
     }
 
-    // ── Tier 4: OSRM with custom tail splice ──
+    // ── Tier 4: OSRM with valid custom tail splice ──
     final osrmResult = await navigationRepository.getOutdoorWalkingRouteWithMetadata(
       fromLat: exitPoint.latitude,
       fromLon: exitPoint.longitude,
@@ -552,7 +644,6 @@ class CrossBuildingRouter {
         '${osrmResult.distanceMeters.toStringAsFixed(0)}m',
       );
 
-      // Try to splice custom routes into the tail portion of OSRM
       if (customRepo != null && customRepo.isLoaded) {
         final combinedPath = _spliceCustomTail(osrmPath, entrancePoint, customRepo);
         if (combinedPath != null) {
@@ -560,229 +651,143 @@ class CrossBuildingRouter {
             '[CrossBuildingRouter] Outdoor: OSRM+Custom splice '
             '(${combinedPath.length} points total)',
           );
-          return RouteSegment.outdoor(
-            points: combinedPath,
-            buildingId: targetBuid,
-            instruction: 'Walk to destination building (campus route)',
-            distance: _computePathDistance(combinedPath),
+          return _OutdoorLegResult(
+            segment: RouteSegment.outdoor(
+              points: combinedPath,
+              buildingId: targetBuid,
+              instruction: 'Walk to destination building (campus connection)',
+              distance: _computePathDistance(combinedPath),
+            ),
+            provenance: RouteProvenance.mixed,
+            diagnostic: 'External routing with MyMap tail connection.',
           );
         }
       }
 
-      // ── Tier 5: OSRM-only ──
+      // External-only road route: valid connected path but provenance must be
+      // labeled as external (never MyMap). Policy appropriateness is best-effort
+      // without full planner context.
       debugPrint('[CrossBuildingRouter] Outdoor: OSRM-only (${osrmPath.length} points)');
-      return RouteSegment.outdoor(points: osrmPath,
-        buildingId: targetBuid,
-        instruction: 'Walk to destination building',
-        distance: osrmResult.distanceMeters,);
+      return _OutdoorLegResult(
+        segment: RouteSegment.outdoor(
+          points: osrmPath,
+          buildingId: targetBuid,
+          instruction: 'Walk to destination building (external route)',
+          distance: osrmResult.distanceMeters,
+        ),
+        provenance: RouteProvenance.external,
+        diagnostic: 'External road routing used (no planner context).',
+      );
     }
 
-    // ── Fallback: straight line ──
-    // T5.3 / P1: this is an explicit, VISIBLE degraded state — not a silent
-    // substitution. The incomplete flag makes the route partial, and the
-    // warning surfaces a clear "outdoor routing unavailable" message.
-    warnings.add(
-      'Outdoor routing unavailable — following an approximate straight-line '
-      'path. You may need to navigate manually for this leg.',
-    );
-    return RouteSegment.outdoor(points: [exitPoint, entrancePoint],
-      buildingId: targetBuid,
-      instruction: 'Outdoor routing unavailable — following approximate path',
-      isIncomplete: true,);
+    diagnostics?.add('No valid connected outdoor route could be generated.');
+    return null;
   }
 
-  /// Builds a combined route: OSRM from user to a campus entrance endpoint,
-  /// then custom route through the campus to the destination.
+  /// Builds a valid connected route: external OSRM from [userLocation] to a
+  /// campus MyMap entry, then a connected MyMap path to [destination].
   ///
-  /// Key insight: OSRM routes to a route ENDPOINT (where campus roads meet
-  /// public roads), NOT to a vertex near the destination. This prevents OSRM
-  /// from following parallel public roads inside the campus.
-  ///
-  /// When [gateEntry] is provided (a resolved [CampusGate] from the gate
-  /// config), the OSRM leg is routed to that gate and the campus road graph
-  /// is entered at the gate's nearest vertex — i.e.
-  /// `outside → preferred gate → campus roads → destination`. Without a
-  /// gate the function keeps the older endpoint-based behavior.
+  /// Returns null when no valid geometric/topological connection exists.
+  /// Never fabricates a straight-line road approximation.
   Future<List<LatLng>?> _buildOsrmToCustomRoute(
     LatLng userLocation,
     LatLng destination,
     CustomRouteRepository customRepo, {
     CampusGate? gateEntry,
   }) async {
-    final destVertex = customRepo.graph.nearestVertex(
-      destination,
-      maxDistance: 500.0,
-    );
-    if (destVertex == null) {
-      debugPrint('[CrossBuildingRouter] osrm→custom: no vertex within 500m of dest');
+    final destAttachable =
+        customRepo.snapToRoute(destination, maxSnapDistance: 500.0) != null ||
+            customRepo.graph.nearestVertex(destination, maxDistance: 500.0) != null;
+    if (!destAttachable) {
+      debugPrint('[CrossBuildingRouter] osrm→custom: destination not attachable to MyMap');
       return null;
     }
-    final destVertexIdx = destVertex.$1;
 
-    debugPrint(
-      '[CrossBuildingRouter] osrm→custom: dest vertex=$destVertexIdx, '
-      '${destVertex.$2.toStringAsFixed(0)}m from destination, '
-      'gate=${gateEntry?.id ?? "none"}',
-    );
-
-    // When a configured gate is provided, enter the campus road graph at the
-    // graph vertex nearest the gate, and route the public-road (OSRM) leg to
-    // that exact gate.
-    int? bestEntryIdx;
+    final candidates = <LatLng>[];
     if (gateEntry != null) {
-      final gateVertex = customRepo.graph.nearestVertex(
-        LatLng(gateEntry.latitude, gateEntry.longitude),
-        maxDistance: 750.0,
+      final gatePoint = LatLng(gateEntry.latitude, gateEntry.longitude);
+      final gateOk =
+          customRepo.snapToRoute(gatePoint, maxSnapDistance: 750.0) != null ||
+              customRepo.graph.nearestVertex(gatePoint, maxDistance: 750.0) != null;
+      if (gateOk) candidates.add(gatePoint);
+    }
+    if (candidates.isEmpty) {
+      for (final ep in customRepo.graph.getRouteEndpoints()) {
+        candidates.add(ep.$2);
+      }
+    }
+    if (candidates.isEmpty) return null;
+
+    candidates.sort((a, b) => Geolocator.distanceBetween(
+          userLocation.latitude,
+          userLocation.longitude,
+          a.latitude,
+          a.longitude,
+        ).compareTo(Geolocator.distanceBetween(
+          userLocation.latitude,
+          userLocation.longitude,
+          b.latitude,
+          b.longitude,
+        )));
+
+    for (final entryPoint in candidates) {
+      final customLeg = customRepo.findHybridRoute(
+        entryPoint,
+        destination,
+        snapThreshold: 250.0,
       );
-      if (gateVertex == null) {
-        debugPrint(
-          '[CrossBuildingRouter] osrm→custom: gate ${gateEntry.id} is not '
-          'near the campus road graph; falling back to endpoint logic',
-        );
+      if (customLeg == null || customLeg.length < 2) continue;
+
+      final osrmResult = await navigationRepository.getOutdoorWalkingRouteWithMetadata(
+        fromLat: userLocation.latitude,
+        fromLon: userLocation.longitude,
+        toLat: entryPoint.latitude,
+        toLon: entryPoint.longitude,
+      );
+      if (osrmResult == null || osrmResult.points.length < 2) continue;
+
+      final combined = <LatLng>[...osrmResult.points];
+      if (Geolocator.distanceBetween(
+            combined.last.latitude,
+            combined.last.longitude,
+            customLeg.first.latitude,
+            customLeg.first.longitude,
+          ) <
+          1.0) {
+        combined.addAll(customLeg.skip(1));
       } else {
-        bestEntryIdx = gateVertex.$1;
-        debugPrint(
-          '[CrossBuildingRouter] osrm→custom: gate ${gateEntry.id} snapped '
-          'to graph vertex $bestEntryIdx '
-          '(${gateVertex.$2.toStringAsFixed(0)}m from gate)',
-        );
+        combined.addAll(customLeg);
       }
+      if (combined.length >= 2) return combined;
     }
-
-    // Step 1: Get all route endpoints (where campus roads meet public roads)
-    final endpoints = customRepo.graph.getRouteEndpoints();
-    debugPrint(
-      '[CrossBuildingRouter] osrm→custom: ${endpoints.length} route endpoints',
-    );
-
-    if (endpoints.isEmpty && bestEntryIdx == null) {
-      debugPrint('[CrossBuildingRouter] osrm→custom: no route endpoints');
-      return null;
-    }
-
-    // Step 2: OSRM target point = the gate location when a gate entry is
-    // resolved, otherwise the chosen route endpoint (prefer one connected to
-    // the dest vertex and close to the user).
-    LatLng entryPos;
-    if (bestEntryIdx != null) {
-      entryPos = LatLng(gateEntry!.latitude, gateEntry.longitude);
-    } else {
-      // Fallback: among endpoints, pick a candidate entry connected to the
-      // destination. If none can reach the destination, use the endpoint
-      // nearest the destination (straight-line walk from it).
-      int? nearestToDestIdx;
-      double nearestToDestDist = double.infinity;
-
-      for (final (epIdx, epPos) in endpoints) {
-        final distToDest = Geolocator.distanceBetween(
-          destination.latitude,
-          destination.longitude,
-          epPos.latitude,
-          epPos.longitude,
-        );
-        if (distToDest < nearestToDestDist) {
-          nearestToDestDist = distToDest;
-          nearestToDestIdx = epIdx;
-        }
-      }
-
-      // Use the endpoint nearest the destination (or, when reachable through
-      // the graph, the closest connected one). For simplicity and to preserve
-      // prior behavior we keep the nearest-to-destination selection here.
-      bestEntryIdx = nearestToDestIdx;
-      if (bestEntryIdx == null) {
-        debugPrint('[CrossBuildingRouter] osrm→custom: no endpoints at all');
-        return null;
-      }
-      entryPos = customRepo.graph.getVertexPosition(bestEntryIdx);
-
-      final entryUserDist = Geolocator.distanceBetween(
-        userLocation.latitude,
-        userLocation.longitude,
-        entryPos.latitude,
-        entryPos.longitude,
-      );
-      debugPrint(
-        '[CrossBuildingRouter] osrm→custom: best entry=$bestEntryIdx '
-        '(${entryUserDist.toStringAsFixed(0)}m from user)',
-      );
-    }
-
-    // Step 3: OSRM from user to the chosen campus entrance (gate or endpoint)
-    final osrmResult = await navigationRepository.getOutdoorWalkingRouteWithMetadata(
-      fromLat: userLocation.latitude,
-      fromLon: userLocation.longitude,
-      toLat: entryPos.latitude,
-      toLon: entryPos.longitude,
-    );
-
-    if (osrmResult == null || osrmResult.points.length < 2) {
-      debugPrint('[CrossBuildingRouter] osrm→custom: OSRM failed to endpoint');
-      return null;
-    }
-
-    final osrmPath = osrmResult.points;
-    debugPrint(
-      '[CrossBuildingRouter] osrm→custom: OSRM to entry '
-      '(${gateEntry?.id ?? "endpoint"}) = '
-      '${osrmPath.length} points, ${osrmResult.distanceMeters.toStringAsFixed(0)}m',
-    );
-
-    // Step 4: Route through custom graph from entry vertex to destination vertex
-    final customPath = customRepo.graph.shortestPath(bestEntryIdx, destVertexIdx);
-
-    if (customPath.isEmpty) {
-      debugPrint(
-        '[CrossBuildingRouter] osrm→custom: no graph path from '
-        '$bestEntryIdx to $destVertexIdx; adding straight-line walk '
-        'from entry to destination',
-      );
-      return [...osrmPath, destination];
-    }
-
-    debugPrint(
-      '[CrossBuildingRouter] osrm→custom: custom graph path = '
-      '${customPath.length} vertices',
-    );
-
-    // Step 5: Build combined route: OSRM → custom graph → walk to destination
-    final combined = <LatLng>[
-      ...osrmPath,
-      for (final idx in customPath)
-        customRepo.graph.getVertexPosition(idx),
-      destination,
-    ];
-
-    debugPrint(
-      '[CrossBuildingRouter] osrm→custom: combined = '
-      '${osrmPath.length} OSRM + ${customPath.length} custom + 1 dest = '
-      '${combined.length} total',
-    );
-
-    return combined;
+    return null;
   }
 
   /// Attempts to replace the tail of the OSRM route with a custom route.
   ///
   /// Strategy:
-  /// 1. Search the ENTIRE OSRM path backward for points near the custom graph.
+  /// 1. Search the OSRM path backward for points near the custom graph.
   /// 2. From the found snap point, route through the custom graph to the vertex
   ///    nearest the destination.
-  /// 3. Append a straight-line walk from the last custom vertex to the destination.
+  /// 3. Append an explicit connector to [destination] only when the destination
+  ///    is reasonably close to the connected graph vertex.
   List<LatLng>? _spliceCustomTail(
     List<LatLng> osrmPath,
     LatLng destination,
-    CustomRouteRepository customRepo,
-  ) {
+    CustomRouteRepository customRepo, {
+    double maxDestinationConnectorMeters = 150.0,
+  }) {
     if (osrmPath.length < 2) return null;
 
-    // Find the nearest custom graph vertex to the destination (allow 500m)
+    // Find the nearest custom graph vertex to the destination.
     final destVertex = customRepo.graph.nearestVertex(
       destination,
       maxDistance: 500.0,
     );
     if (destVertex == null) {
-      debugPrint('[CrossBuildingRouter] splice: no custom graph vertices within 500m of destination');
+      debugPrint(
+        '[CrossBuildingRouter] splice: no custom graph vertices within 500m of destination',
+      );
       return null;
     }
     final destVertexIdx = destVertex.$1;
@@ -792,8 +797,15 @@ class CrossBuildingRouter {
       '[CrossBuildingRouter] splice: dest vertex index=$destVertexIdx, '
       'dist=${distToDest.toStringAsFixed(0)}m',
     );
+    if (distToDest > maxDestinationConnectorMeters) {
+      debugPrint(
+        '[CrossBuildingRouter] splice: destination connector too far '
+        '(${distToDest.toStringAsFixed(0)}m > ${maxDestinationConnectorMeters.toStringAsFixed(0)}m)',
+      );
+      return null;
+    }
 
-    // Search the ENTIRE OSRM path backward (closest to destination first)
+    // Search the OSRM path backward (closest to destination first)
     for (var i = osrmPath.length - 1; i >= 0; i--) {
       final snap = customRepo.snapToRoute(
         osrmPath[i],
@@ -816,21 +828,29 @@ class CrossBuildingRouter {
         final path = customRepo.graph.shortestPath(entryIdx, destVertexIdx);
         if (path.isEmpty) continue;
 
-        // Build: OSRM[0..i] + custom graph path + straight line to destination
         final combined = <LatLng>[
           ...osrmPath.sublist(0, i),
           for (final idx in path) customRepo.graph.getVertexPosition(idx),
-          destination,
         ];
+        final destVertexPoint = customRepo.graph.getVertexPosition(destVertexIdx);
+        if (Geolocator.distanceBetween(
+              destVertexPoint.latitude,
+              destVertexPoint.longitude,
+              destination.latitude,
+              destination.longitude,
+            ) >
+            1.0) {
+          combined.add(destination);
+        }
+
+        if (combined.length < 2) continue;
 
         final osrmPart = osrmPath.sublist(0, i);
         final totalDist = _computePathDistance(combined);
-
         debugPrint(
           '[CrossBuildingRouter] splice: combined '
           '${osrmPart.length} OSRM + '
-          '${path.length} custom vertices + '
-          '1 walk = '
+          '${path.length} custom vertices + connector = '
           '${combined.length} points, '
           '${totalDist.toStringAsFixed(0)}m total',
         );
@@ -923,6 +943,19 @@ class CrossBuildingRouter {
     required LatLng userLocation,
   }) =>
       _selectExitPoi(userBuilding, userLocation);
+}
+
+/// Legacy outdoor leg resolution result (segment + provenance).
+class _OutdoorLegResult {
+  final RouteSegment segment;
+  final RouteProvenance provenance;
+  final String? diagnostic;
+
+  const _OutdoorLegResult({
+    required this.segment,
+    required this.provenance,
+    this.diagnostic,
+  });
 }
 
 /// Internal helper for scored entrance candidates.

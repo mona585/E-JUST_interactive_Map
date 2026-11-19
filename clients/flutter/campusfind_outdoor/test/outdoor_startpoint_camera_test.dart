@@ -6,6 +6,7 @@ import 'package:provider/provider.dart' as provider;
 
 import 'package:anyplace_campusfind/datasources/gps_location_service.dart';
 import 'package:anyplace_campusfind/models/poi_model.dart';
+import 'package:anyplace_campusfind/models/route_origin.dart';
 import 'package:anyplace_campusfind/models/space_model.dart';
 import 'package:anyplace_campusfind/providers/directions_provider.dart';
 import 'package:anyplace_campusfind/viewmodels/location_view_model.dart';
@@ -48,21 +49,40 @@ PoiModel _poi(String name, String puid, String buid) => PoiModel(
 class _RecordingSpaceViewModel extends SpaceViewModel {
   SpaceModel? routedBuilding;
   LatLng? buildingOrigin;
+  RouteOriginMode? buildingOriginMode;
   PoiModel? navigatedPoi;
   LatLng? poiOrigin;
+  RouteOriginMode? poiOriginMode;
+  RouteOrigin? capturedMyLocation = RouteOrigin(
+    point: const LatLng(30.859000, 29.564000),
+    mode: RouteOriginMode.myLocation,
+    capturedAt: DateTime.utc(2026, 1, 1),
+    accuracyMeters: 5.0,
+  );
+
+  @override
+  RouteOrigin? captureMyLocationOrigin() => capturedMyLocation;
 
   @override
   Future<void> requestRouteToBuilding(
     SpaceModel targetSpace, {
     LatLng? originOverride,
+    RouteOrigin? routeOrigin,
   }) async {
     routedBuilding = targetSpace;
-    buildingOrigin = originOverride;
+    buildingOrigin = routeOrigin?.point ?? originOverride;
+    buildingOriginMode = routeOrigin?.mode ??
+        (originOverride != null ? RouteOriginMode.manual : null);
   }
 
   @override
-  Future<void> requestRouteToSelectedPoi({LatLng? originOverride}) async {
-    poiOrigin = originOverride;
+  Future<void> requestRouteToSelectedPoi({
+    LatLng? originOverride,
+    RouteOrigin? routeOrigin,
+  }) async {
+    poiOrigin = routeOrigin?.point ?? originOverride;
+    poiOriginMode = routeOrigin?.mode ??
+        (originOverride != null ? RouteOriginMode.manual : null);
   }
 
   @override
@@ -202,12 +222,14 @@ void main() {
       );
 
       expect(fake.routedBuilding?.buid, 'b-dest');
+      expect(fake.buildingOriginMode, RouteOriginMode.manual);
       expect(fake.buildingOrigin, isNotNull);
       expect(fake.buildingOrigin!.latitude, closeTo(30.8600, 1e-9));
       expect(fake.buildingOrigin!.longitude, closeTo(29.5600, 1e-9));
     });
 
-    test('My Location origin leaves the route on the GPS origin', () async {
+    test('My Location origin uses the captured GPS snapshot at request time',
+        () async {
       final fake = _RecordingSpaceViewModel();
       final destination = _space('Destination Hall', 'b-dest', 30.8650, 29.5700);
 
@@ -218,7 +240,10 @@ void main() {
       );
 
       expect(fake.routedBuilding?.buid, 'b-dest');
-      expect(fake.buildingOrigin, isNull);
+      expect(fake.buildingOriginMode, RouteOriginMode.myLocation);
+      expect(fake.buildingOrigin, isNotNull);
+      expect(fake.buildingOrigin!.latitude, closeTo(30.859000, 1e-9));
+      expect(fake.buildingOrigin!.longitude, closeTo(29.564000, 1e-9));
     });
 
     test('building origin with a POI destination forwards the override',
@@ -234,6 +259,7 @@ void main() {
       );
 
       expect(fake.navigatedPoi?.puid, 'p1');
+      expect(fake.poiOriginMode, RouteOriginMode.manual);
       expect(fake.poiOrigin, isNotNull);
       expect(fake.poiOrigin!.latitude, closeTo(30.8600, 1e-9));
       expect(fake.poiOrigin!.longitude, closeTo(29.5600, 1e-9));
@@ -250,7 +276,10 @@ void main() {
       );
 
       expect(fake.navigatedPoi?.puid, 'p1');
-      expect(fake.poiOrigin, isNull);
+      expect(fake.poiOriginMode, RouteOriginMode.myLocation);
+      expect(fake.poiOrigin, isNotNull);
+      expect(fake.poiOrigin!.latitude, closeTo(30.859000, 1e-9));
+      expect(fake.poiOrigin!.longitude, closeTo(29.564000, 1e-9));
     });
 
     test('TripEndpoint.space exposes the building label and coordinates', () {

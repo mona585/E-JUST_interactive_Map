@@ -9,6 +9,7 @@ import '../models/route_progress.dart';
 import '../models/space_model.dart';
 import '../models/user_location.dart';
 import '../repositories/navigation_repository.dart';
+import '../utils/route_coverage.dart';
 import 'navigation_event_log.dart';
 import 'navigation_engine.dart';
 import 'navigation_pilot_port.dart';
@@ -337,12 +338,13 @@ class NavigationDeviationHandler {
     _port.notifyChanged();
   }
 
-  /// Builds an OUTDOOR-ONLY reroute to [destination] from [origin].
+  /// Builds an outdoor reroute to [destination] from [origin] using the
+  /// corrected source-selection policy.
   ///
-  /// Cascade: custom road graph (pure → hybrid) → OSRM with a custom-tail
-  /// splice (when the graph is loaded) → plain OSRM. Returns null when no
-  /// outdoor path can be produced (the caller keeps the previous route).
-  /// Never consults an indoor routing service.
+  /// Prefers MyMap graph where a valid connected path exists. Allows external
+  /// road routing for appropriate outside-campus journeys and valid
+  /// hybrid/spliced connections when connectivity is established. Never returns
+  /// a fabricated straight-line approximation or a mislabeled route.
   Future<NavigationRouteModel?> _resolveOutdoorReroutePath({
     required LatLng origin,
     required SpaceModel? destination,
@@ -351,58 +353,126 @@ class NavigationDeviationHandler {
     final customRepo = _scope.customRouteRepository;
     final destLatLng = destination.latLng;
 
+    final originCov = RouteCoverage.classifyPoint(origin, customRepo);
+    final destCov = RouteCoverage.classifyPoint(destLatLng, customRepo);
+    final journey = RouteCoverage.classifyJourney(
+      origin: originCov,
+      destination: destCov,
+    );
+
+    // 1) MyMap preferred (edge-aware).
     if (customRepo.isLoaded) {
       final customPath = customRepo.findRoute(origin, destLatLng);
-      final path = customPath.length >= 2
-          ? customPath
-          : (customRepo.findHybridRoute(
-                  origin,
-                  destLatLng,
-                  snapThreshold: NavigationConfig.rerouteKmzSnapThreshold,
-                ) ??
-                const <LatLng>[]);
-      if (path.length >= 2) {
+      if (customPath.length >= 2) {
         return NavigationRouteModel.hybrid(
           outdoorPoints: [
-            for (final pt in path)
+            for (final pt in customPath)
               NavigationRoutePoint.outdoor(
                 latitude: pt.latitude,
                 longitude: pt.longitude,
               ),
           ],
           indoorRoute: null,
+          provenance: RouteProvenance.myMap,
+        );
+      }
+      final hybrid = customRepo.findHybridRoute(
+        origin,
+        destLatLng,
+        snapThreshold: NavigationConfig.rerouteKmzSnapThreshold,
+      );
+      if (hybrid != null && hybrid.length >= 2) {
+        return NavigationRouteModel.hybrid(
+          outdoorPoints: [
+            for (final pt in hybrid)
+              NavigationRoutePoint.outdoor(
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+              ),
+          ],
+          indoorRoute: null,
+          provenance: RouteProvenance.myMapHybrid,
         );
       }
     }
 
-    final osrmPath = await _navigationRepository.getOutdoorWalkingRoute(
-      fromLat: origin.latitude,
-      fromLon: origin.longitude,
-      toLat: destLatLng.latitude,
-      toLon: destLatLng.longitude,
-    );
+    // 2) External OSRM (and optional valid splice) with policy checks.
+    List<LatLng> osrmPath = const [];
+    try {
+      osrmPath = await _navigationRepository.getOutdoorWalkingRoute(
+        fromLat: origin.latitude,
+        fromLon: origin.longitude,
+        toLat: destLatLng.latitude,
+        toLon: destLatLng.longitude,
+      );
+    } catch (_) {
+      osrmPath = const [];
+    }
     if (osrmPath.length < 2) return null;
 
-    var finalPath = osrmPath;
     if (customRepo.isLoaded) {
       final spliced = customRepo.spliceCustomTail(
         osrmPath,
         destLatLng,
         connectionThreshold: 150.0,
       );
-      if (spliced != null) finalPath = spliced;
+      if (spliced != null && spliced.length >= 2) {
+        final prov = journey == RouteJourneyKind.insideCampus
+            ? RouteProvenance.mixed
+            : RouteProvenance.mixed;
+        return NavigationRouteModel.hybrid(
+          outdoorPoints: [
+            for (final pt in spliced)
+              NavigationRoutePoint.outdoor(
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+              ),
+          ],
+          indoorRoute: null,
+          provenance: prov,
+          diagnostic: 'Reroute used external routing with MyMap tail connection.',
+        );
+      }
     }
 
-    return NavigationRouteModel.hybrid(
-      outdoorPoints: [
-        for (final pt in finalPath)
-          NavigationRoutePoint.outdoor(
-            latitude: pt.latitude,
-            longitude: pt.longitude,
-          ),
-      ],
-      indoorRoute: null,
-    );
+    // Outside campus: external road routing is appropriate.
+    if (journey == RouteJourneyKind.outsideCampus) {
+      return NavigationRouteModel.hybrid(
+        outdoorPoints: [
+          for (final pt in osrmPath)
+            NavigationRoutePoint.outdoor(
+              latitude: pt.latitude,
+              longitude: pt.longitude,
+            ),
+        ],
+        indoorRoute: null,
+        provenance: RouteProvenance.external,
+        diagnostic: 'Reroute used external road routing outside campus.',
+      );
+    }
+
+    // Inside campus or crossing without valid MyMap connection: do not
+    // silently replace with an unrelated/unvalidated external-only route.
+    if (journey == RouteJourneyKind.insideCampus) {
+      if (customRepo.isLoaded && !originCov.graphCovered && !destCov.graphCovered) {
+        return NavigationRouteModel.hybrid(
+          outdoorPoints: [
+            for (final pt in osrmPath)
+              NavigationRoutePoint.outdoor(
+                latitude: pt.latitude,
+                longitude: pt.longitude,
+              ),
+          ],
+          indoorRoute: null,
+          provenance: RouteProvenance.external,
+          diagnostic: 'Reroute used external road routing (MyMap coverage unavailable).',
+        );
+      }
+      return null;
+    }
+
+    // Crossing boundary without established valid campus-network connection.
+    return null;
   }
 
   void resetForPreviewSeed() {

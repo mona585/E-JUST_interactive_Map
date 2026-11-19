@@ -8,6 +8,7 @@ import '../models/floorplan_model.dart';
 import '../models/navigation_route_model.dart';
 import '../models/poi_model.dart';
 import '../models/quick_access_item.dart';
+import '../models/route_origin.dart';
 import '../models/space_model.dart';
 import '../repositories/custom_route_repository.dart';
 import '../repositories/navigation_repository.dart';
@@ -115,6 +116,7 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
       floors: () => _assetLoader.floors,
       selectedPoi: () => _selectedPoi,
       currentLocation: () => _locationProvider?.currentLocation,
+      currentFix: () => _locationProvider?.currentFix,
       setDestinationPoi: (target) {
         _selectedPoi = target;
         notifyListeners();
@@ -637,28 +639,45 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
 
   // ── Route requests (cascade + fencing + store owned by the coordinator) ──
 
-  /// Requests a navigation route from the current position (or
-  /// [originOverride] when a custom start point was chosen) to the selected
-  /// POI. Uses a 3-strategy cascade identical to building routing.
-  Future<void> requestRouteToSelectedPoi({LatLng? originOverride}) =>
+  /// Captures the latest valid My Location origin as a stable snapshot.
+  /// Returns null when no valid current position is available.
+  RouteOrigin? captureMyLocationOrigin() =>
+      _routeCoordinator.captureMyLocationOrigin();
+
+  /// Requests a navigation route to the selected POI from a stable logical
+  /// origin. Prefer [routeOrigin] (captured My Location snapshot or explicit
+  /// manual origin). [originOverride] is supported for legacy/manual callers.
+  Future<void> requestRouteToSelectedPoi({
+    LatLng? originOverride,
+    RouteOrigin? routeOrigin,
+  }) =>
       _routeCoordinator.requestRouteToSelectedPoi(
         originOverride: originOverride,
+        routeOrigin: routeOrigin,
       );
 
-  /// Requests a route to [targetSpace], starting from the user's current
-  /// location (or [originOverride] when a custom start point was chosen).
-  /// Always produces a visible route (hybrid strategy ladder).
+  /// Requests a route to [targetSpace] from a stable logical origin.
   Future<void> requestRouteToBuilding(
     SpaceModel targetSpace, {
     LatLng? originOverride,
+    RouteOrigin? routeOrigin,
   }) => _routeCoordinator.requestRouteToBuilding(
     targetSpace,
     originOverride: originOverride,
+    routeOrigin: routeOrigin,
   );
 
-  /// Routes the user to a campus gate, using the gate's EXACT coordinates.
-  Future<bool> requestRouteToGate(CampusGate gate) =>
-      _routeCoordinator.requestRouteToGate(gate);
+  /// Routes the user to a campus gate from a stable logical origin.
+  Future<bool> requestRouteToGate(
+    CampusGate gate, {
+    LatLng? originOverride,
+    RouteOrigin? routeOrigin,
+  }) =>
+      _routeCoordinator.requestRouteToGate(
+        gate,
+        originOverride: originOverride,
+        routeOrigin: routeOrigin,
+      );
 
   /// Retarget support (MASTER PLAN PHASE 4).
   @override

@@ -1,172 +1,148 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../models/campus_gate.dart';
 import '../repositories/custom_route_repository.dart';
 import '../repositories/navigation_repository.dart';
 
-/// Computes the pure route-geometry leaves of the outdoor navigation cascade.
+/// Computes route-geometry compositions for the outdoor navigation cascade.
 ///
 /// Owns stateless, computation-only routing work shared by navigation
-/// requests: the OSRM→campus-graph combined path. It holds NO presentation
-/// state — status transitions, request-id de-duplication and change
-/// notifications remain owned by the orchestrating view model.
-///
-/// OUTDOOR-ONLY (CP-8): the previous POI→connector→POI indoor path builder
-/// (`routeIndoorViaConnectors` / `poiToRoutePoint`) has been removed — the app
-/// performs no indoor routing.
+/// requests, including valid OSRM→MyMap hybrid connections. Returns null when
+/// a valid connected route cannot be established (never fabricates a
+/// straight-line road approximation).
 class RoutingService {
   RoutingService(this._navigationRepository, this._customRouteRepository);
 
   final NavigationRepository _navigationRepository;
   final CustomRouteRepository _customRouteRepository;
 
-  /// Builds a combined route: OSRM from user to nearest custom vertex,
-  /// then custom route from there to the destination.
+  /// Builds a combined route: external road routing (OSRM) from [userLocation]
+  /// to a valid campus MyMap entry, then a connected MyMap path to
+  /// [destination].
   ///
-  /// When a preferred [CampusGate] is configured, the OSRM leg is routed to
-  /// that gate and the campus road graph is entered at the gate's nearest
-  /// vertex — `outside → preferred gate → campus roads → destination`.
+  /// When [gateEntry] is provided, the external leg is routed to that gate and
+  /// the MyMap network is entered at a valid connected attachment near the
+  /// gate. Without a gate, connected route endpoints/attachments are tried.
+  ///
+  /// Returns null if no valid geometric/topological connection exists.
   Future<List<LatLng>?> buildOsrmToCustomRoute(
     LatLng userLocation,
     LatLng destination, {
     CampusGate? gateEntry,
   }) async {
-    final customRepo = _customRouteRepository;
-    if (!customRepo.isLoaded) return null;
+    final repo = _customRouteRepository;
+    if (!repo.isLoaded) return null;
 
-    final destVertex = customRepo.graph.nearestVertex(
-      destination,
-      maxDistance: 500.0,
-    );
-    if (destVertex == null) {
-      debugPrint('[RoutingService] osrm→custom: no vertex within 500m of dest');
+    // Destination must attach to MyMap with valid coverage for the campus leg.
+    final destSnap = repo.snapToRoute(destination, maxSnapDistance: 500.0);
+    final destVertex = repo.graph.nearestVertex(destination, maxDistance: 500.0);
+    if (destSnap == null && destVertex == null) {
+      debugPrint(
+        '[RoutingService] osrm→custom: destination not attachable to MyMap graph',
+      );
       return null;
     }
-    final destVertexIdx = destVertex.$1;
 
-    debugPrint(
-      '[RoutingService] osrm→custom: dest vertex=$destVertexIdx, '
-      '${destVertex.$2.toStringAsFixed(0)}m from destination, '
-      'gate=${gateEntry?.id ?? "none"}',
-    );
-
-    // Step 1: When a configured gate is provided, enter the campus road graph
-    // at the graph vertex nearest the gate and drive OSRM to that exact gate.
-    int? bestEntryIdx;
+    // Candidate external-to-MyMap entry points (must connect to destination).
+    final candidates = <_EntryCandidate>[];
     if (gateEntry != null) {
-      final gateVertex = customRepo.graph.nearestVertex(
-        LatLng(gateEntry.latitude, gateEntry.longitude),
-        maxDistance: 750.0,
-      );
-      if (gateVertex == null) {
-        debugPrint(
-          '[RoutingService] osrm→custom: gate ${gateEntry.id} is not near the '
-          'campus road graph; falling back to endpoint logic',
-        );
-      } else {
-        bestEntryIdx = gateVertex.$1;
-        debugPrint(
-          '[RoutingService] osrm→custom: gate ${gateEntry.id} snapped to graph '
-          'vertex $bestEntryIdx (${gateVertex.$2.toStringAsFixed(0)}m from gate)',
+      final gatePoint = LatLng(gateEntry.latitude, gateEntry.longitude);
+      final gateAttachable =
+          repo.snapToRoute(gatePoint, maxSnapDistance: 750.0) != null ||
+              repo.graph.nearestVertex(gatePoint, maxDistance: 750.0) != null;
+      if (gateAttachable) {
+        candidates.add(
+          _EntryCandidate(point: gatePoint, label: 'gate:${gateEntry.id}'),
         );
       }
     }
 
-    // Step 1b: Route endpoints (campus road entrances on public roads)
-    final endpoints = customRepo.graph.getRouteEndpoints();
-    debugPrint(
-      '[RoutingService] osrm→custom: ${endpoints.length} route endpoints',
-    );
+    if (candidates.isEmpty) {
+      for (final ep in repo.graph.getRouteEndpoints()) {
+        candidates.add(
+          _EntryCandidate(point: ep.$2, label: 'endpoint:${ep.$1}'),
+        );
+      }
+    }
 
-    if (endpoints.isEmpty && bestEntryIdx == null) {
-      debugPrint('[RoutingService] osrm→custom: no route endpoints');
+    if (candidates.isEmpty) {
+      debugPrint('[RoutingService] osrm→custom: no MyMap entry candidates');
       return null;
     }
 
-    // Step 2: OSRM target = gate location when resolved, otherwise pick a
-    // route endpoint (prefer one near the user that connects to the dest;
-    // fall back to the endpoint nearest the destination).
-    LatLng entryPos;
-    if (bestEntryIdx != null) {
-      entryPos = LatLng(gateEntry!.latitude, gateEntry.longitude);
-    } else {
-      int? nearestToDestIdx;
-      double nearestToDestDist = double.infinity;
-
-      for (final (epIdx, epPos) in endpoints) {
-        final distToDest = Geolocator.distanceBetween(
-          destination.latitude,
-          destination.longitude,
-          epPos.latitude,
-          epPos.longitude,
-        );
-        if (distToDest < nearestToDestDist) {
-          nearestToDestDist = distToDest;
-          nearestToDestIdx = epIdx;
-        }
-      }
-
-      bestEntryIdx = nearestToDestIdx;
-      if (bestEntryIdx == null) {
-        debugPrint('[RoutingService] osrm→custom: no endpoints at all');
-        return null;
-      }
-      entryPos = customRepo.graph.getVertexPosition(bestEntryIdx);
-
-      final entryUserDist = Geolocator.distanceBetween(
-        userLocation.latitude,
-        userLocation.longitude,
-        entryPos.latitude,
-        entryPos.longitude,
-      );
-      debugPrint(
-        '[RoutingService] osrm→custom: best entry=$bestEntryIdx '
-        '(${entryUserDist.toStringAsFixed(0)}m from user)',
-      );
-    }
-
-    // Step 3: OSRM from user to the campus entrance (gate or endpoint)
-    final osrmResult =
-        await _navigationRepository.getOutdoorWalkingRouteWithMetadata(
-          fromLat: userLocation.latitude,
-          fromLon: userLocation.longitude,
-          toLat: entryPos.latitude,
-          toLon: entryPos.longitude,
-        );
-
-    if (osrmResult == null || osrmResult.points.length < 2) {
-      debugPrint('[RoutingService] osrm→custom: OSRM failed');
-      return null;
-    }
-
-    final osrmPath = osrmResult.points;
-
-    // Step 4: Route through custom graph from entry vertex to destination
-    final customPath = customRepo.graph.shortestPath(
-      bestEntryIdx,
-      destVertexIdx,
+    // Prefer candidates nearer to the user to reduce unnecessary external
+    // travel, but accept only those with a valid connected MyMap path.
+    candidates.sort(
+      (a, b) => _distMeters(userLocation, a.point)
+          .compareTo(_distMeters(userLocation, b.point)),
     );
 
-    if (customPath.isEmpty) {
-      debugPrint(
-        '[RoutingService] osrm→custom: no graph path $bestEntryIdx → $destVertexIdx; '
-        'adding straight-line walk from entry to destination',
+    for (final c in candidates) {
+      // Require a connected MyMap leg from this entry to the destination.
+      final customLeg = repo.findHybridRoute(
+        c.point,
+        destination,
+        snapThreshold: 250.0,
       );
-      return [...osrmPath, destination];
+      if (customLeg == null || customLeg.length < 2) {
+        continue;
+      }
+
+      final osrmResult = await _navigationRepository.getOutdoorWalkingRouteWithMetadata(
+        fromLat: userLocation.latitude,
+        fromLon: userLocation.longitude,
+        toLat: c.point.latitude,
+        toLon: c.point.longitude,
+      );
+      if (osrmResult == null || osrmResult.points.length < 2) {
+        continue;
+      }
+
+      final combined = _stitch(osrmResult.points, customLeg);
+      if (combined.length < 2) continue;
+
+      debugPrint(
+        '[RoutingService] osrm→custom: connected via ${c.label} '
+        '(${osrmResult.points.length} ext + ${customLeg.length} mymap = ${combined.length})',
+      );
+      return combined;
     }
 
-    final combined = <LatLng>[
-      ...osrmPath,
-      for (final idx in customPath) customRepo.graph.getVertexPosition(idx),
-      destination,
-    ];
-
-    debugPrint(
-      '[RoutingService] osrm→custom: ${osrmPath.length} OSRM + '
-      '${customPath.length} custom = ${combined.length} total',
-    );
-    return combined;
+    debugPrint('[RoutingService] osrm→custom: no valid connected hybrid path');
+    return null;
   }
+
+  List<LatLng> _stitch(List<LatLng> a, List<LatLng> b) {
+    if (a.isEmpty) return List<LatLng>.from(b);
+    if (b.isEmpty) return List<LatLng>.from(a);
+    final out = <LatLng>[...a];
+    if (_distMeters(out.last, b.first) < 1.0) {
+      out.addAll(b.skip(1));
+    } else {
+      out.addAll(b);
+    }
+    return out;
+  }
+
+  double _distMeters(LatLng a, LatLng b) {
+    const r = 6371000.0;
+    final dLat = _toRad(b.latitude - a.latitude);
+    final dLon = _toRad(b.longitude - a.longitude);
+    final lat1 = _toRad(a.latitude);
+    final lat2 = _toRad(b.latitude);
+    final h = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1) * math.cos(lat2) * math.sin(dLon / 2) * math.sin(dLon / 2);
+    return r * 2 * math.atan2(math.sqrt(h), math.sqrt(1 - h));
+  }
+
+  double _toRad(double d) => d * math.pi / 180.0;
+}
+
+class _EntryCandidate {
+  final LatLng point;
+  final String label;
+  const _EntryCandidate({required this.point, required this.label});
 }

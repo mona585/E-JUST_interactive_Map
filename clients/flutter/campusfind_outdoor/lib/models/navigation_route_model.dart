@@ -22,6 +22,30 @@ enum RouteModelStatus {
   error,
 }
 
+/// Provenance of the routing data used to compose a route.
+///
+/// This is diagnostic and correctness-critical metadata: UI/diagnostics must
+/// not present an external or straight-line path as a successful MyMap route.
+enum RouteProvenance {
+  /// Route follows the MyMap/KMZ campus road graph (with only explicitly
+  /// modeled connectors/attachments where necessary).
+  myMap,
+
+  /// Route follows MyMap graph geometry with edge-projected/explicit
+  /// attachment at one or more endpoints.
+  myMapHybrid,
+
+  /// Route uses external road routing (e.g. OSRM) for an outside-campus or
+  /// otherwise appropriately sourced segment/leg.
+  external,
+
+  /// Route combines external routing and MyMap at a valid connected boundary.
+  mixed,
+
+  /// No valid connected road route could be produced.
+  unavailable,
+}
+
 /// A single Anyplace navigation waypoint returned by the routing API.
 class NavigationRoutePoint {
   final double latitude;
@@ -129,11 +153,23 @@ class NavigationRouteModel {
   /// Warning message shown when [status] is [RouteModelStatus.partial].
   final String? partialRouteWarning;
 
+  /// Provenance/source classification for diagnostics and correctness.
+  ///
+  /// Defaults to [RouteProvenance.myMap] for legacy callers that do not yet
+  /// supply provenance explicitly.
+  final RouteProvenance provenance;
+
+  /// Human-readable diagnostic explaining why a route is unavailable or
+  /// degraded. Distinct from [partialRouteWarning].
+  final String? diagnostic;
+
   const NavigationRouteModel({
     required this.points,
     this.segments = const [],
     this.status = RouteModelStatus.ready,
     this.partialRouteWarning,
+    this.provenance = RouteProvenance.myMap,
+    this.diagnostic,
   });
 
   /// Creates a hybrid route: an outdoor segment (GPS → entrance), optionally
@@ -153,6 +189,8 @@ class NavigationRouteModel {
     NavigationRouteModel? indoorRoute,
     RouteModelStatus status = RouteModelStatus.ready,
     String? partialRouteWarning,
+    RouteProvenance provenance = RouteProvenance.myMap,
+    String? diagnostic,
   }) {
     final merged = <NavigationRoutePoint>[...outdoorPoints];
     if (indoorRoute != null && indoorRoute.hasPoints) {
@@ -166,6 +204,8 @@ class NavigationRouteModel {
       points: merged,
       status: status,
       partialRouteWarning: partialRouteWarning,
+      provenance: provenance,
+      diagnostic: diagnostic,
     );
   }
 
@@ -217,6 +257,8 @@ class NavigationRouteModel {
     required List<RouteSegment> segments,
     required RouteModelStatus status,
     String? partialRouteWarning,
+    RouteProvenance provenance = RouteProvenance.myMap,
+    String? diagnostic,
   }) {
     final allPoints = <NavigationRoutePoint>[];
     var pointIndex = 0;
@@ -258,6 +300,8 @@ class NavigationRouteModel {
       segments: segments,
       status: status,
       partialRouteWarning: partialRouteWarning,
+      provenance: provenance,
+      diagnostic: diagnostic,
     );
   }
 

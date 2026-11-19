@@ -201,9 +201,9 @@ Future<SpaceViewModel> _seededProvider(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('same-building request at the destination entrance is refused '
-      'with the truthful message and no fabricated interior route',
-      (tester) async {
+  testWidgets('same-building My Location inside building routes to the '
+      'building entrance with an explicit GPS-to-entrance connector '
+      '(no fabricated interior route)', (tester) async {
     final navRepo = _RecordingNavRepo();
     final locationProvider = LocationViewModel(
       locationService: _FakeGpsService(),
@@ -221,21 +221,31 @@ void main() {
     provider.selectPoi(_room());
     await provider.requestRouteToSelectedPoi();
 
-    expect(provider.navigationRouteStatus, NavigationRouteStatus.error);
-    expect(provider.activeNavigationRoute, isNull,
-        reason: 'no honest outdoor route exists — nothing is committed');
-    expect(provider.hasActiveNavigationRoute, isFalse);
+    expect(provider.navigationRouteStatus, NavigationRouteStatus.ready);
+    final route = provider.activeNavigationRoute!;
+    expect(route.hasRenderablePath, isTrue);
     expect(
-      provider.navigationRouteErrorMessage,
-      contains('already at the Building One entrance'),
-      reason: 'the failure must name the entrance policy honestly',
+      route.segments.every((s) => s.type != RouteSegmentType.indoorRouting),
+      isTrue,
+      reason: 'CP-8: indoor routing is gone; no indoor segment may appear',
     );
+    expect(route.hasIndoorSegment, isFalse);
+    // Logical origin must be the actual GPS fix, not silently relocated.
+    expect(route.points.first.latitude, closeTo(30.8605, 1e-9));
+    expect(route.points.first.longitude, closeTo(_lng, 1e-9));
+    // Explicit connector to the resolved outdoor entrance.
+    expect(route.segments, isNotEmpty);
+    expect(route.segments.first.type, RouteSegmentType.outdoorWalking);
+    expect(route.segments.first.points.first.latitude, closeTo(30.8605, 1e-9));
+    expect(route.segments.first.points.last.latitude, closeTo(30.8600, 1e-9));
+    expect(route.points.every((p) => p.isOutdoor), isTrue);
 
     await tester.pump(const Duration(seconds: 11));
   });
 
   testWidgets('same-building request to a DISTINCT entrance composes an '
-      'entrance-to-entrance OUTDOOR-only segment', (tester) async {
+      'explicit GPS-to-origin-entrance connector plus an OUTDOOR-only segment',
+      (tester) async {
     final navRepo = _RecordingNavRepo(
       outdoorPoints: const [LatLng(30.8600, _lng), LatLng(30.8618, _lng)],
       metadata: (toLat, toLon) {
@@ -276,9 +286,11 @@ void main() {
     expect(route.hasSegments, isTrue,
         reason: 'outdoor-only composition still uses the segment model');
 
-    // A single OUTDOOR leg between the two entrances — no indoor segment.
-    expect(route.segments.single.type, RouteSegmentType.outdoorWalking);
-    expect(route.segments.single.buildingId, 'b1');
+    // Explicit GPS connector + outdoor leg between entrances — no indoor segment.
+    expect(route.segments.length, 2);
+    expect(route.segments.first.type, RouteSegmentType.outdoorWalking);
+    expect(route.segments[1].type, RouteSegmentType.outdoorWalking);
+    expect(route.segments[1].buildingId, 'b1');
     expect(
       route.segments.every((s) => s.type != RouteSegmentType.indoorRouting),
       isTrue,
@@ -286,18 +298,19 @@ void main() {
     );
     expect(route.hasIndoorSegment, isFalse);
 
-    // Every rendered point is an outdoor (identity-free) waypoint.
+    // Logical origin is the actual GPS fix (explicit connector preserved).
     expect(route.points, isNotEmpty);
+    expect(route.points.first.latitude, closeTo(30.8605, 1e-9));
+    expect(route.points.first.longitude, closeTo(_lng, 1e-9));
     expect(route.points.every((p) => p.isOutdoor), isTrue,
         reason: 'all geometry is outdoor GPS waypoints');
     expect(route.indoorPolylinePoints, isEmpty);
     expect(route.outdoorPolylinePoints.length, greaterThanOrEqualTo(2));
 
-    // Geometry runs from the origin entrance to the destination entrance.
-    expect(route.outdoorPolylinePoints.first,
-        const LatLng(30.8600, _lng));
-    expect(route.outdoorPolylinePoints.last,
-        const LatLng(30.8618, _lng));
+    // Outdoor leg runs from the origin entrance to the destination entrance.
+    final outdoor = route.segments[1].points;
+    expect(outdoor.first, const LatLng(30.8600, _lng));
+    expect(outdoor.last, const LatLng(30.8618, _lng));
 
     await tester.pump(const Duration(seconds: 11));
   });

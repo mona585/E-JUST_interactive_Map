@@ -420,12 +420,12 @@ class CustomRouteGraph {
   /// Hybrid route that snaps [from] and [to] to the nearest EDGE (not vertex),
   /// then finds the shortest path through the custom graph.
   ///
-  /// This bridges the OSRM road network and custom routes: when the user's
-  /// position is NOT near a graph vertex but IS near a graph edge, this method
-  /// finds the connection point and produces a continuous path.
+  /// Produces a continuous path that preserves projected edge-attachment points:
+  /// `from -> fromSnap -> (graph path along edges/vertices) -> toSnap -> to`.
   ///
-  /// Returns the full path `[from, ...graph vertices..., to]` or null if
-  /// either point is beyond [snapThreshold] meters from the nearest edge.
+  /// Returns null if either point is beyond [snapThreshold] meters from the
+  /// nearest edge, or if no valid graph connection exists between the attached
+  /// edges (no arbitrary shortcut across disconnected components).
   List<LatLng>? routeBetweenEdges(
     LatLng from,
     LatLng to, {
@@ -435,7 +435,7 @@ class CustomRouteGraph {
 
     final fromSnap = snapToRoute(from, maxSnapDistance: snapThreshold);
     if (fromSnap == null) {
-      debugPrint('[CustomRouteGraph] routeBetweenEdges: from not near any edge (${_haversine(from, _vertices[0].position).toStringAsFixed(0)}m to nearest)');
+      debugPrint('[CustomRouteGraph] routeBetweenEdges: from not near any edge');
       return null;
     }
 
@@ -445,77 +445,99 @@ class CustomRouteGraph {
       return null;
     }
 
-    debugPrint('[CustomRouteGraph] routeBetweenEdges: '
-        'from snapped to edge ${fromSnap.edgeIndex} (dist: ${fromSnap.distanceMeters.toStringAsFixed(1)}m), '
-        'to snapped to edge ${toSnap.edgeIndex} (dist: ${toSnap.distanceMeters.toStringAsFixed(1)}m)');
+    debugPrint(
+      '[CustomRouteGraph] routeBetweenEdges: '
+      'from edge ${fromSnap.edgeIndex} (${fromSnap.distanceMeters.toStringAsFixed(1)}m), '
+      'to edge ${toSnap.edgeIndex} (${toSnap.distanceMeters.toStringAsFixed(1)}m)',
+    );
 
-    // Get the two vertices of the from-edge and to-edge
+    // Same edge: connect along the edge segment between the two projections.
+    if (fromSnap.edgeIndex == toSnap.edgeIndex) {
+      final a = fromSnap.snappedPoint;
+      final b = toSnap.snappedPoint;
+      if (_haversine(a, b) < 0.5) {
+        return <LatLng>[from, a, to];
+      }
+      return <LatLng>[from, a, b, to];
+    }
+
     final fromEdge = _edges[fromSnap.edgeIndex];
+    final toEdge = _edges[toSnap.edgeIndex];
     final fromV1 = fromEdge.fromVertex;
     final fromV2 = fromEdge.toVertex;
-
-    final toEdge = _edges[toSnap.edgeIndex];
     final toV1 = toEdge.fromVertex;
     final toV2 = toEdge.toVertex;
 
-    // Try all 4 combinations of entry/exit vertices, pick shortest total distance
-    List<int>? bestPath;
+    List<LatLng>? bestResult;
     double bestTotalDist = double.infinity;
-    int bestEntry = -1;
-    int bestExit = -1;
 
-    for (final entry in {fromV1, fromV2}) {
-      for (final exitV in {toV1, toV2}) {
-        final path = shortestPath(entry, exitV);
-        if (path.isEmpty) continue;
+    for (final entry in <int>{fromV1, fromV2}) {
+      for (final exitV in <int>{toV1, toV2}) {
+        final graphPath = shortestPath(entry, exitV);
+        if (graphPath.isEmpty) continue;
 
-        // Total distance = snap distance to entry + graph path + snap distance from exit
-        final fromToEntry = _haversine(from, _vertices[entry].position);
-        final graphDist = _pathDistance(path);
-        final exitToTo = _haversine(_vertices[exitV].position, to);
-        final total = fromToEntry + graphDist + exitToTo;
+        final candidate = <LatLng>[from, fromSnap.snappedPoint];
+        // Move along the from-edge to the chosen entry vertex.
+        candidate.add(_vertices[entry].position);
 
-        debugPrint('[CustomRouteGraph] routeBetweenEdges: '
-            'entry=$entry, exit=$exitV, '
-            'from→entry=${fromToEntry.toStringAsFixed(1)}m, '
-            'graph=${graphDist.toStringAsFixed(1)}m, '
-            'exit→to=${exitToTo.toStringAsFixed(1)}m, '
-            'total=${total.toStringAsFixed(1)}m');
+        // Append graph path, avoiding immediate duplicate of entry vertex.
+        for (var i = 0; i < graphPath.length; i++) {
+          final p = _vertices[graphPath[i]].position;
+          if (candidate.isNotEmpty &&
+              _haversine(candidate.last, p) < 0.1 &&
+              i == 0) {
+            continue;
+          }
+          candidate.add(p);
+        }
 
+        // Move along the to-edge from chosen exit vertex to projection.
+        final exitPos = _vertices[exitV].position;
+        if (candidate.isEmpty || _haversine(candidate.last, exitPos) >= 0.1) {
+          candidate.add(exitPos);
+        }
+        candidate.add(toSnap.snappedPoint);
+        candidate.add(to);
+
+        final cleaned = _dedupeSequential(candidate);
+        final total = _polylineDistance(cleaned);
         if (total < bestTotalDist) {
           bestTotalDist = total;
-          bestPath = path;
-          bestEntry = entry;
-          bestExit = exitV;
+          bestResult = cleaned;
         }
       }
     }
 
-    if (bestPath == null) {
-      debugPrint('[CustomRouteGraph] routeBetweenEdges: no path found between any vertex pair');
+    if (bestResult == null) {
+      debugPrint(
+        '[CustomRouteGraph] routeBetweenEdges: no valid connected path between attached edges',
+      );
       return null;
     }
 
-    debugPrint('[CustomRouteGraph] routeBetweenEdges: '
-        'best path via entry=$bestEntry → exit=$bestExit, '
-        'total=${bestTotalDist.toStringAsFixed(1)}m, '
-        '${bestPath.length} graph vertices');
-
-    // Build full path: [from] → snap entry → ... → snap exit → [to]
-    final result = <LatLng>[from];
-    for (final idx in bestPath) {
-      result.add(_vertices[idx].position);
-    }
-    result.add(to);
-
-    return result;
+    debugPrint(
+      '[CustomRouteGraph] routeBetweenEdges: connected path '
+      '${bestResult.length} pts, ${bestTotalDist.toStringAsFixed(1)}m',
+    );
+    return bestResult;
   }
 
-  /// Computes total distance along a path of vertex indices.
-  double _pathDistance(List<int> path) {
-    double total = 0;
-    for (var i = 0; i < path.length - 1; i++) {
-      total += _haversine(_vertices[path[i]].position, _vertices[path[i + 1]].position);
+  List<LatLng> _dedupeSequential(List<LatLng> points) {
+    if (points.length < 2) return List<LatLng>.from(points);
+    final out = <LatLng>[points.first];
+    for (var i = 1; i < points.length; i++) {
+      if (_haversine(out.last, points[i]) >= 0.05) {
+        out.add(points[i]);
+      }
+    }
+    if (out.length == 1) out.add(points.last);
+    return out;
+  }
+
+  double _polylineDistance(List<LatLng> points) {
+    var total = 0.0;
+    for (var i = 0; i < points.length - 1; i++) {
+      total += _haversine(points[i], points[i + 1]);
     }
     return total;
   }

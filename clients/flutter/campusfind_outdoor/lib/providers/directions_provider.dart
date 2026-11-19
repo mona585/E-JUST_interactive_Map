@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/poi_model.dart';
+import '../models/route_origin.dart';
 import '../models/space_model.dart';
 import '../viewmodels/space_view_model.dart';
 
@@ -54,17 +55,32 @@ Future<void> executeDirections({
   required TripEndpoint destination,
   void Function(String message)? notice,
 }) async {
-  // The origin is either My Location (the default) or a whole building the
-  // user picked as a custom start point via the From field. When a building is
-  // selected its VERIFIED coordinates become the actual routing origin — the
-  // chosen origin is never silently replaced by the device GPS position.
-  final originOverride = origin.space?.latLng;
+  // Capture the logical origin at request time and keep it stable across any
+  // asynchronous destination loading. Manual origin uses the exact selected
+  // building coordinate and is never replaced by GPS. My Location captures the
+  // latest valid GPS fix snapshot now.
+  RouteOrigin? routeOrigin;
+  if (origin.space != null) {
+    routeOrigin = RouteOrigin(
+      point: origin.space!.latLng,
+      mode: RouteOriginMode.manual,
+      capturedAt: DateTime.now(),
+    );
+  } else {
+    routeOrigin = spaceProvider.captureMyLocationOrigin();
+    if (routeOrigin == null) {
+      notice?.call(
+        'Current location is unavailable or invalid. Enable GPS and try again.',
+      );
+      return;
+    }
+  }
 
   // ── Destination is a whole building ──
   if (destination.space != null) {
     await spaceProvider.requestRouteToBuilding(
       destination.space!,
-      originOverride: originOverride,
+      routeOrigin: routeOrigin,
     );
     return;
   }
@@ -73,6 +89,6 @@ Future<void> executeDirections({
   final dest = destination.poi!;
   await spaceProvider.navigateToPoi(dest);
   await spaceProvider.requestRouteToSelectedPoi(
-    originOverride: originOverride,
+    routeOrigin: routeOrigin,
   );
 }

@@ -69,6 +69,7 @@ class CampusRoutingAssets {
       customRouteRepository: _customRouteRepository,
       campusGateRepository: _campusGateRepository,
       navigationRepository: navigationRepository,
+      outdoorRoutePlanner: _outdoorRoutePlanner,
     );
   }
 

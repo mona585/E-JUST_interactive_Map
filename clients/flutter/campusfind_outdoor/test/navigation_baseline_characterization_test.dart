@@ -104,6 +104,23 @@ class _SeedNavigationRepository implements NavigationRepository {
   /// request returns raw coordinates, not a composed route model).
   List<LatLng> replacementPoints = const [];
 
+  List<LatLng> _defaultPath(
+          double fromLat, double fromLon, double toLat, double toLon) =>
+      [
+        LatLng(fromLat, fromLon),
+        LatLng((fromLat + toLat) / 2, (fromLon + toLon) / 2),
+        LatLng(toLat, toLon),
+      ];
+
+  List<LatLng> _path(
+      double fromLat, double fromLon, double toLat, double toLon) {
+    // When replacementPoints are configured for reroute tests, prefer them;
+    // otherwise provide a valid default path so initial route composition works
+    // under policy-correct routing.
+    if (replacementPoints.length >= 2) return replacementPoints;
+    return _defaultPath(fromLat, fromLon, toLat, toLon);
+  }
+
   @override
   Future<List<LatLng>> getOutdoorWalkingRoute({
     required double fromLat,
@@ -111,7 +128,7 @@ class _SeedNavigationRepository implements NavigationRepository {
     required double toLat,
     required double toLon,
   }) async =>
-      replacementPoints;
+      _path(fromLat, fromLon, toLat, toLon);
 
   @override
   Future<OsrmRouteResult?> getOutdoorWalkingRouteWithMetadata({
@@ -119,8 +136,16 @@ class _SeedNavigationRepository implements NavigationRepository {
     required double fromLon,
     required double toLat,
     required double toLon,
-  }) async =>
-      null;
+  }) async {
+    final pts = _path(fromLat, fromLon, toLat, toLon);
+    if (pts.length < 2) return null;
+    return OsrmRouteResult(
+      points: pts,
+      distanceMeters: 100.0,
+      durationSeconds: 60.0,
+      finalBearingDegrees: 0.0,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------

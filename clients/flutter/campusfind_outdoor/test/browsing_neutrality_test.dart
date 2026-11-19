@@ -76,6 +76,13 @@ class _Pois implements PoiRepository {
 
 
 class _NavRepo implements NavigationRepository {
+  List<LatLng> _path(double fromLat, double fromLon, double toLat, double toLon) =>
+      [
+        LatLng(fromLat, fromLon),
+        LatLng((fromLat + toLat) / 2, (fromLon + toLon) / 2),
+        LatLng(toLat, toLon),
+      ];
+
   @override
   Future<List<LatLng>> getOutdoorWalkingRoute({
     required double fromLat,
@@ -83,7 +90,7 @@ class _NavRepo implements NavigationRepository {
     required double toLat,
     required double toLon,
   }) async =>
-      const <LatLng>[];
+      _path(fromLat, fromLon, toLat, toLon);
 
   @override
   Future<OsrmRouteResult?> getOutdoorWalkingRouteWithMetadata({
@@ -92,7 +99,12 @@ class _NavRepo implements NavigationRepository {
     required double toLat,
     required double toLon,
   }) async =>
-      null;
+      OsrmRouteResult(
+        points: _path(fromLat, fromLon, toLat, toLon),
+        distanceMeters: 100.0,
+        durationSeconds: 60.0,
+        finalBearingDegrees: 0.0,
+      );
 }
 
 SpaceModel _building(String buid, String name, double lat) => SpaceModel(

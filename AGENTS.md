@@ -1,12 +1,11 @@
 # AGENTS.md
 
-E-JUST fork of the Anyplace indoor-navigation platform. Two independent systems share this repo:
-a Scala/Play backend + web suite (`server/`, `clients/web/`) and an active Flutter Android app (`clients/flutter/anyplace_campusfind`).
+E-JUST fork of the Anyplace indoor-navigation platform. Main components:
+Scala/Play backend + web suite (`server/`, `clients/web/`), Flutter clients under `clients/flutter/` (`anyplace_campusfind`, `campusfind_outdoor`), and legacy Android apps under `clients/android-new/`.
 
-## Flutter app: `clients/flutter/anyplace_campusfind` (active)
+## Flutter clients (`clients/flutter/*`)
 
-Android-first, hard-coded to the E-JUST campus; backend `https://map.beout.ai` by default.
-Needs Flutter >=3.44.0 / Dart >=3.12.2 (`pubspec.yaml`/`pubspec.lock`). Run from that directory:
+Run Flutter commands from the specific app directory (each has its own `pubspec.yaml`/`android/`):
 
 ```bash
 flutter pub get
@@ -15,13 +14,20 @@ flutter test
 flutter run
 ```
 
-- Config via `--dart-define` only: `SERVER_URL`, `CAMPUS_CUID`, `CAMPUS_NAME`, `OSRM_URL` (defaults in `lib/config/api_config.dart`). No campus picker.
-- `MAPS_API_KEY` is **not** a Dart define; set it natively in `android/.../AndroidManifest.xml` / iOS `Info.plist`.
-- `lib/` layout: `config/ models/ repositories/ datasources/ services/ providers/ viewmodels/ views/ widgets/ utils/` (the app README's `data/ state/ screens/ ui/` tree is stale).
-- Tests: `flutter test` uses fakes only. Live-backend smoke test is opt-in: `flutter test --dart-define=LIVE_SMOKE=true test/live_integration_smoke_test.dart`.
-- `test/*_test.dart.disabled` files are intentionally excluded by the Dart runner — do not rename them to "restore" coverage.
-- Widget tests that mount the map shell must install `FakeGoogleMapsPlatform` from `test/helpers/fake_google_maps_platform.dart` (real `GoogleMap` has no native renderer in tests).
-- **Trap:** the repo root also contains a stale duplicate Flutter app (`lib/{core,data,state,ui}/`, `pubspec.yaml`, no `android/`). Do not run `flutter` commands from the repo root; use `clients/flutter/anyplace_campusfind`.
+- Dart/Flutter: SDK `^3.12.2` per app `pubspec.yaml` (`environment.sdk`). Both apps are Android-first, E-JUST-scoped (no campus picker) and share a similar Anyplace/CampusFind architecture.
+- Config via `--dart-define`: `SERVER_URL`, `CAMPUS_CUID`, `CAMPUS_NAME`, `OSRM_URL` (defaults in `lib/config/api_config.dart`; `OSRM_URL` defaults to HTTPS `router.project-osrm.org`). `CAMPUS_IDS` is not supported.
+- Google Maps key: `android/app/src/main/AndroidManifest.xml` uses `${MAPS_API_KEY}`; `android/app/build.gradle.kts` injects it from `android/local.properties` (`MAPS_API_KEY=...`, gitignored) or the `MAPS_API_KEY` environment variable. It is **not** a Dart define.
+- Tests: `flutter test` is the default (fake-backed). Live-backend smoke tests are opt-in: `flutter test --dart-define=LIVE_SMOKE=true test/live_integration_smoke_test.dart`. `test/*_test.dart.disabled` files are intentionally excluded by the runner — do not rename to "restore" coverage. Widget tests mounting the map shell must install `FakeGoogleMapsPlatform` from `test/helpers/fake_google_maps_platform.dart`.
+- **Trap:** the repo root contains a stale duplicate Flutter app (`lib/`, `pubspec.yaml`, no `android/`). Never run Flutter commands from the repo root; always `cd` into the target app under `clients/flutter/`.
+
+### `clients/flutter/anyplace_campusfind`
+- Default backend `https://map.beout.ai` (`lib/config/api_config.dart`); package/app `eg.edu.ejust.anyplace_campusfind` / "CampusFind".
+- `lib/` layout: `config/ models/ repositories/ datasources/ services/ providers/ viewmodels/ views/ widgets/ utils/` (app README structure notes may be stale).
+
+### `clients/flutter/campusfind_outdoor`
+- Default backend `https://ejustgo.ejust.edu.eg` (`lib/config/api_config.dart`); package/app `eg.edu.ejust.campusfind_outdoor` / "CampusFind Outdoor".
+- `lib/` layout: `config/ datasources/ models/ providers/ repositories/ services/ utils/ viewmodels/ views/ widgets/` (app README's `data/ state/ screens/ ui/` tree is stale).
+- Assets include KMZ/gate-policy files declared in `pubspec.yaml` under `assets/navigation/` and `assets/config/`.
 
 ## Backend: `server/` (Scala 2.13.6 / Play 2.8.8 / MongoDB)
 

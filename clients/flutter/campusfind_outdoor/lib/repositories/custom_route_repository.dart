@@ -105,13 +105,18 @@ class CustomRouteRepository {
     return _graph.snapToRoute(position, maxSnapDistance: maxSnapDistance);
   }
 
-  /// Finds the shortest path along custom routes between two GPS positions.
+  /// Finds a path along MyMap/custom routes between two positions.
   ///
-  /// Both positions are snapped to the nearest vertices, and Dijkstra's
-  /// algorithm finds the shortest path. Returns the ordered [LatLng] points,
-  /// or an empty list if no path exists.
+  /// Prefers edge-aware attachment to preserve projected connection points and
+  /// avoid unnecessary displacement to distant vertices when endpoints lie on
+  /// or near road segments. Falls back to vertex-based routing for cases where
+  /// edge attachment is unavailable but vertex routing succeeds.
+  ///
+  /// Returns an ordered [LatLng] path, or an empty list if no valid path exists.
   List<LatLng> findRoute(LatLng from, LatLng to) {
     if (!_isLoaded) return [];
+    final edgePath = _graph.routeBetweenEdges(from, to, snapThreshold: 100.0);
+    if (edgePath != null && edgePath.length >= 2) return edgePath;
     return _graph.routeBetween(from, to);
   }
 
@@ -260,28 +265,41 @@ class CustomRouteRepository {
 
   /// Attempts to replace the tail of an OSRM route with a custom route.
   ///
-  /// Searches the ENTIRE OSRM path backward for points near the custom graph,
-  /// then routes through the custom graph to the vertex nearest [destination],
-  /// and appends a straight-line walk to the destination.
+  /// Searches the OSRM path backward for points near the custom graph, then
+  /// routes through the custom graph to the vertex nearest [destination].
+  /// A final explicit connector to [destination] is appended only when the
+  /// destination is reasonably close to the connected graph vertex (to avoid
+  /// arbitrary straight-line shortcuts).
   List<LatLng>? spliceCustomTail(
     List<LatLng> osrmPath,
     LatLng destination, {
     double connectionThreshold = 150.0,
+    double maxDestinationConnectorMeters = 150.0,
   }) {
     if (!_isLoaded || osrmPath.length < 2) return null;
 
-    // Find nearest custom graph vertex to destination (allow 500m)
+    // Find nearest custom graph vertex to destination.
     final destVertex = _graph.nearestVertex(destination, maxDistance: 500.0);
     if (destVertex == null) {
-      debugPrint('[CustomRouteRepository] spliceCustomTail: no vertices within 500m of destination');
+      debugPrint(
+        '[CustomRouteRepository] spliceCustomTail: no vertices within 500m of destination',
+      );
       return null;
     }
     final destVertexIdx = destVertex.$1;
+    final destVertexDist = destVertex.$2;
 
     debugPrint(
       '[CustomRouteRepository] spliceCustomTail: dest vertex=$destVertexIdx, '
-      'dist=${destVertex.$2.toStringAsFixed(0)}m',
+      'dist=${destVertexDist.toStringAsFixed(0)}m',
     );
+    if (destVertexDist > maxDestinationConnectorMeters) {
+      debugPrint(
+        '[CustomRouteRepository] spliceCustomTail: destination connector too far '
+        '(${destVertexDist.toStringAsFixed(0)}m > ${maxDestinationConnectorMeters.toStringAsFixed(0)}m)',
+      );
+      return null;
+    }
 
     // Search entire OSRM path backward
     for (var i = osrmPath.length - 1; i >= 0; i--) {
@@ -307,13 +325,18 @@ class CustomRouteRepository {
         final combined = <LatLng>[
           ...osrmPath.sublist(0, i),
           for (final idx in path) _graph.getVertexPosition(idx),
-          destination,
         ];
+        final destVertexPoint = _graph.getVertexPosition(destVertexIdx);
+        if (_haversine(destVertexPoint, destination) > 1.0) {
+          combined.add(destination);
+        }
+
+        if (combined.length < 2) continue;
 
         debugPrint(
           '[CustomRouteRepository] spliceCustomTail: combined '
           '${osrmPath.sublist(0, i).length} OSRM + '
-          '${path.length} custom + 1 walk = '
+          '${path.length} custom + connector = '
           '${combined.length} total',
         );
         return combined;
