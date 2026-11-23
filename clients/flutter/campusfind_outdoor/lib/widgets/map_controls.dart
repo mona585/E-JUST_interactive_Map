@@ -13,6 +13,7 @@ class MapControls extends StatelessWidget {
   final bool isLoading;
   final bool isTrackingLocation;
   final bool isLocating;
+  final bool isFollowSuspended;
 
   const MapControls({
     super.key,
@@ -23,6 +24,7 @@ class MapControls extends StatelessWidget {
     this.isLoading = false,
     this.isTrackingLocation = false,
     this.isLocating = false,
+    this.isFollowSuspended = false,
   });
 
   @override
@@ -31,12 +33,19 @@ class MapControls extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _buildControlButton(
-          icon: isLocating
-              ? Icons.gps_fixed
-              : (isTrackingLocation ? Icons.my_location : Icons.location_searching),
-          tooltip: 'My Location / Recenter View',
+          icon: isFollowSuspended
+              ? Icons.near_me
+              : (isLocating
+                  ? Icons.gps_fixed
+                  : (isTrackingLocation
+                      ? Icons.my_location
+                      : Icons.location_searching)),
+          tooltip: isFollowSuspended ? 'Recenter' : 'My Location / Recenter View',
           onPressed: onRecenter,
-          iconColor: isTrackingLocation ? AppTheme.primary : AppTheme.textPrimary,
+          iconColor: isFollowSuspended
+              ? Colors.white
+              : (isTrackingLocation ? AppTheme.primary : AppTheme.textPrimary),
+          highlight: isFollowSuspended,
         ),
         const SizedBox(height: 10),
         _buildControlButton(

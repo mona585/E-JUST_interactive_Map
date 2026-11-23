@@ -120,7 +120,17 @@ class GpsLocationService implements LocationService {
           );
 
     return Geolocator.getPositionStream(locationSettings: locationSettings)
-        .map(_toUserLocation);
+        .map((position) {
+      if (kDebugMode) {
+        debugPrint(
+          '[GpsLocationService] stream fix: '
+          '${position.latitude.toStringAsFixed(6)},${position.longitude.toStringAsFixed(6)} '
+          'acc=${position.accuracy.toStringAsFixed(1)}m '
+          'speed=${position.speed.toStringAsFixed(2)}m/s',
+        );
+      }
+      return _toUserLocation(position);
+    });
   }
 
   LocationPermissionStatus _mapPermission(LocationPermission permission) {

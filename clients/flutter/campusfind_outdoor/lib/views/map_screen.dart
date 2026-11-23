@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math' show cos, pi, sin, atan2, log, ln2, max, min, pow;
-import 'dart:typed_data';
 import 'package:geolocator/geolocator.dart';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/painting.dart';
@@ -113,11 +113,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
   LatLng? _pendingCameraTarget;
   double? _pendingCameraZoom;
   double? _pendingCameraBearing;
+  bool _pendingCameraForce = false;
   bool _isProgrammaticMove = false;
 
   /// BUG-11: stays true after a programmatic animation completes until the
   /// camera settles (onCameraIdle), so inertia cannot exit follow mode.
   bool _programmaticTailPending = false;
+  bool _recenterInProgress = false;
 
   @override
   void initState() {
@@ -679,9 +681,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
     LatLng userPosition,
     NavigationSubState subState, {
     double bearing = 0.0,
+    bool force = false,
   }) {
     if (!mounted || _mapController == null) return;
-    final targetZoom = NavigationConfig.outdoorFollowZoom;
+    if (_recenterInProgress && !force) return;
+    final targetZoom = subState == NavigationSubState.indoor
+        ? NavigationConfig.indoorFollowZoom
+        : NavigationConfig.outdoorFollowZoom;
 
     // Lower-third positioning
     final screenHeight = MediaQuery.of(context).size.height;
@@ -693,6 +699,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       LatLng(userPosition.latitude - latOffset, userPosition.longitude),
       targetZoom,
       bearing: bearing,
+      force: force,
     );
   }
 
@@ -703,14 +710,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// least [NavigationConfig.cameraBearingThresholdDegrees] since the last
   /// applied camera. If an animation is still in flight, the latest target is
   /// coalesced and applied once the current animation settles — never queued
-  /// as overlapping animations.
+  /// as overlapping animations. Explicit recenter can pass [force] to bypass
+  /// the gate so it never depends on physical GPS movement.
   void _animateFollowCamera(
     LatLng target,
     double zoom, {
     required double bearing,
+    bool force = false,
   }) {
     final lastTarget = _lastAppliedCameraTarget;
-    if (lastTarget != null) {
+    if (!force && lastTarget != null) {
       final moved = Geolocator.distanceBetween(
         lastTarget.latitude,
         lastTarget.longitude,
@@ -730,6 +739,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _pendingCameraTarget = target;
       _pendingCameraZoom = zoom;
       _pendingCameraBearing = bearing;
+      _pendingCameraForce = _pendingCameraForce || force;
       return;
     }
 
@@ -737,7 +747,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _lastAppliedCameraTarget = target;
     _lastAppliedCameraBearing = bearing;
 
+    if (kDebugMode) {
+      debugPrint(
+        '[MapScreen] follow camera -> '
+        '${target.latitude.toStringAsFixed(6)},${target.longitude.toStringAsFixed(6)} '
+        'zoom=${zoom.toStringAsFixed(1)} bearing=${bearing.toStringAsFixed(0)}',
+      );
+    }
+
     _isProgrammaticMove = true;
+    _programmaticTailPending = true;
     _mapController!
         .animateCamera(
           CameraUpdate.newCameraPosition(
@@ -747,12 +766,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
         .whenComplete(() {
           if (!mounted) {
             _cameraAnimating = false;
+            _isProgrammaticMove = false;
+            _programmaticTailPending = false;
             _pendingCameraTarget = null;
+            _pendingCameraForce = false;
             return;
           }
           _cameraAnimating = false;
-          // BUG-11: keep the programmatic guard until the camera settles so
-          // scroll inertia cannot be misread as a user pan.
+          // Keep a tail guard until onCameraIdle so inertia cannot be misread
+          // as a user pan. Clear the strict programmatic-move flag so it cannot
+          // get stuck true if onCameraIdle is delayed/missed.
+          _isProgrammaticMove = false;
           _programmaticTailPending = true;
 
           // Apply the most recent coalesced target, if any.
@@ -760,15 +784,18 @@ class _MapScreenState extends ConsumerState<MapScreen>
           if (pendingTarget != null) {
             final pendingZoom = _pendingCameraZoom ?? zoom;
             final pendingBearing = _pendingCameraBearing ?? bearing;
+            final pendingForce = _pendingCameraForce;
             _pendingCameraTarget = null;
             _pendingCameraZoom = null;
             _pendingCameraBearing = null;
+            _pendingCameraForce = false;
             _lastAppliedCameraTarget =
                 null; // Force re-apply regardless of gate.
             _animateFollowCamera(
               pendingTarget,
               pendingZoom,
               bearing: pendingBearing,
+              force: pendingForce,
             );
           }
         });
@@ -797,6 +824,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }) {
     if (_mapController == null) return;
     _isProgrammaticMove = true;
+    _programmaticTailPending = true;
     _mapController!
         .animateCamera(
           CameraUpdate.newCameraPosition(
@@ -807,30 +835,91 @@ class _MapScreenState extends ConsumerState<MapScreen>
             ),
           ),
         )
-        .then((_) {
+        .whenComplete(() {
+          if (!mounted) {
+            _isProgrammaticMove = false;
+            _programmaticTailPending = false;
+            return;
+          }
+          // Release the strict programmatic-move flag, but keep the tail guard
+          // until onCameraIdle so inertia cannot be misread as a user gesture.
           _isProgrammaticMove = false;
+          _programmaticTailPending = true;
         });
   }
 
   void _zoomIn() {
-    _mapController?.animateCamera(CameraUpdate.zoomIn());
+    _animateCameraProgrammatic(CameraUpdate.zoomIn());
   }
 
   void _zoomOut() {
-    _mapController?.animateCamera(CameraUpdate.zoomOut());
+    _animateCameraProgrammatic(CameraUpdate.zoomOut());
+  }
+
+  void _animateCameraProgrammatic(CameraUpdate update) {
+    if (_mapController == null) return;
+    _isProgrammaticMove = true;
+    _programmaticTailPending = true;
+    _mapController!.animateCamera(update).whenComplete(() {
+      if (!mounted) {
+        _isProgrammaticMove = false;
+        _programmaticTailPending = false;
+        return;
+      }
+      // Keep tail guard until onCameraIdle so inertia cannot be misread as a
+      // manual pan; clear strict flag so it cannot get stuck on missed idle.
+      _isProgrammaticMove = false;
+      _programmaticTailPending = true;
+    });
   }
 
   Future<void> _onMyLocationTapped() async {
     final locationProvider = context.read<LocationViewModel>();
     final spaceProvider = context.read<SpaceViewModel>();
+    final nav = context.read<NavigationViewModel>();
+    final wasActiveNav = nav.isActive;
 
-    final userLoc = await locationProvider.requestAndCenter();
+    if (wasActiveNav) {
+      _recenterInProgress = true;
+      _pendingCameraTarget = null;
+      _pendingCameraZoom = null;
+      _pendingCameraBearing = null;
+      _pendingCameraForce = false;
+      // Prevent stale/competing camera events from exiting follow while we
+      // acquire a fresh location. Cleared by the forced follow animation or
+      // the finally block on early exit.
+      _isProgrammaticMove = true;
+      _programmaticTailPending = true;
+    }
 
-    if (!mounted) return;
+    try {
+      final userLoc = await locationProvider.requestAndCenter();
 
-    if (userLoc != null) {
-      _animatedMapMove(userLoc.latLng, MapConfig.focusedZoom);
-    } else {
+      if (!mounted) return;
+
+      if (userLoc != null) {
+        if (nav.isActive) {
+          nav.resumeFollowMode();
+          final display = displayLocationFor(
+            holdFloorTransition: nav.isTransitioningFloors,
+            heldPosition: nav.heldPositionDuringTransition,
+            currentLocation: userLoc,
+          );
+          final heading =
+              userLoc.heading > 0.5 ? userLoc.heading : _currentHeading;
+          _recenterInProgress = false;
+          _followUserPosition(
+            (display ?? userLoc).latLng,
+            nav.subState,
+            bearing: heading,
+            force: true,
+          );
+          return;
+        }
+        _animatedMapMove(userLoc.latLng, MapConfig.focusedZoom);
+        return;
+      }
+
       // Show feedback if permission denied or GPS disabled
       final message = locationProvider.errorMessage;
       if (message != null && message.isNotEmpty) {
@@ -867,6 +956,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
       } else {
         _animatedMapMove(SpaceViewModel.defaultCenter, MapConfig.defaultZoom);
       }
+    } finally {
+      if (wasActiveNav) {
+        _recenterInProgress = false;
+        // If no forced animation took ownership (e.g. no location / not active),
+        // release guards so the map doesn't get stuck.
+        if (!_cameraAnimating) {
+          _isProgrammaticMove = false;
+          _programmaticTailPending = false;
+        }
+      }
     }
   }
 
@@ -883,6 +982,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final route = spaceProvider.activeNavigationRoute;
     if (route == null || route.polylinePoints.isEmpty) return;
     if (_mapController == null) return;
+    // Active navigation follow camera is authoritative. Route preview fitting
+    // must not yank the camera away while the user is being followed.
+    final nav = context.read<NavigationViewModel>();
+    if (nav.isActive && nav.followMode) return;
 
     // ── 1. Padded geographic bounds from the actual polyline ──
     double minLat = route.polylinePoints.first.latitude;
@@ -929,6 +1032,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final nav = context.read<NavigationViewModel>();
+      if (nav.isActive && nav.followMode) return;
       _animatedMapMove(shiftedCenter, zoom);
     });
   }
@@ -1278,12 +1383,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Widget build(BuildContext context) {
     return Consumer2<SpaceViewModel, LocationViewModel>(
       builder: (context, spaceProvider, locationProvider, _) {
-        // Legacy rebuild subscription preserved verbatim: the original build
-        // re-ran on every navigation active-state flip via a `context.select`
-        // on `isActive`. The value itself now lives in the ViewModel, but the
-        // dependency read is kept so campus-overview detection re-evaluates at
-        // the same moments (route start/end) as before.
-        context.select<NavigationViewModel, bool>((nav) => nav.isActive);
+        // Rebuild on nav active/follow changes so camera-mode UI (recenter) and
+        // campus-overview detection stay in sync with navigation state.
+        final navIsActive = context.select<NavigationViewModel, bool>(
+          (nav) => nav.isActive,
+        );
+        final navFollowMode = context.select<NavigationViewModel, bool>(
+          (nav) => nav.followMode,
+        );
         final nav = context.read<NavigationViewModel>();
         final mapVm = MapViewModel(
           spaceProvider: spaceProvider,
@@ -1368,16 +1475,25 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     },
                     onCameraMove: (CameraPosition position) {
                       final nav = context.read<NavigationViewModel>();
-                      if (nav.isActive &&
-                          nav.followMode &&
-                          !_isProgrammaticMove &&
-                          !_programmaticTailPending) {
-                        // User is manually panning — exit follow mode
-                        nav.exitFollowMode();
+                      if (!nav.isActive || !nav.followMode) return;
+                      if (_isProgrammaticMove || _cameraAnimating) return;
+                      if (_programmaticTailPending) {
+                        // Missed/delayed onCameraIdle fallback: consume one
+                        // post-animation move as possible inertia, but do not
+                        // exit follow on this event. A continued genuine pan
+                        // will exit on the next move event.
+                        _programmaticTailPending = false;
+                        _isProgrammaticMove = false;
+                        return;
                       }
+                      // User is manually panning — exit follow mode
+                      nav.exitFollowMode();
                     },
                     onCameraIdle: () {
-                      _programmaticTailPending = false;
+                      if (!_cameraAnimating) {
+                        _programmaticTailPending = false;
+                        _isProgrammaticMove = false;
+                      }
                     },
                     myLocationEnabled: false,
                     myLocationButtonEnabled: false,
@@ -1408,11 +1524,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     alignment: Alignment.centerRight,
                     child: MapControls(
                       onRecenter: () {
-                        final nav = context.read<NavigationViewModel>();
-                        if (nav.isActive) {
-                          nav.resumeFollowMode();
-                        }
-                        _programmaticTailPending = false;
                         _onMyLocationTapped();
                       },
                       onZoomIn: _zoomIn,
@@ -1421,6 +1532,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           spaceProvider.loadSpaces(forceReload: true),
                       isLoading: spaceProvider.isLoading,
                       isTrackingLocation: locationProvider.isTracking,
+                      isFollowSuspended: navIsActive && !navFollowMode,
                     ),
                   ),
                 ),
