@@ -267,6 +267,8 @@ class _Bug1Fixture {
 
 class _FakeScope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

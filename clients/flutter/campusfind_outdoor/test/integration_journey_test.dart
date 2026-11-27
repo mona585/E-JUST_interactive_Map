@@ -63,6 +63,8 @@ Set<String> expectedIndoorPolylineIds({
 
 class _Scope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

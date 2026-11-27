@@ -4,6 +4,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../config/map_config.dart';
 import '../config/theme.dart';
 import '../models/navigation_route_model.dart';
+import '../models/navigation_route_progress.dart';
 import '../models/route_segment.dart';
 import '../models/user_location.dart';
 import '../models/navigation_state.dart';
@@ -67,7 +68,9 @@ String navigationStatusLabel(NavigationStatusLabelInput input) {
   required String? displayedFloor,
   required bool indoorEmphasis,
 }) {
-  final floor = (floorNumber == null || floorNumber.isEmpty) ? null : floorNumber;
+  final floor = (floorNumber == null || floorNumber.isEmpty)
+      ? null
+      : floorNumber;
   switch (type) {
     case RouteSegmentType.outdoorWalking:
       if (!indoorEmphasis) return (visible: true, dimmed: false);
@@ -84,8 +87,10 @@ String navigationStatusLabel(NavigationStatusLabelInput input) {
     case RouteSegmentType.entranceTransition:
       // Boundaries belong to their indoor side; keep them when any floor is
       // displayed or when the user is outdoors.
-      return (visible: displayedFloor != null || !indoorEmphasis,
-          dimmed: false);
+      return (
+        visible: displayedFloor != null || !indoorEmphasis,
+        dimmed: false,
+      );
   }
 }
 
@@ -227,40 +232,78 @@ double _styleBaseAlphaOf(_SegmentStyle style) {
 ///    solid red ('route_indoor'). Genuine legacy routes still render.
 ///  * RouteModelStatus is deliberately NOT consulted — validity lives in the
 ///    status/warning channel, never in color.
+///
+/// When [activeRouteProgress] is provided for the same active route, the
+/// already-traveled prefix is trimmed and only remaining geometry is rendered.
+/// The original [route] is never mutated.
+///
+/// If [expectedSessionId]/[expectedRouteRevision] are provided, progress is
+/// applied only when it belongs to that exact active session/revision. Invalid
+/// or incompatible progress is ignored and the full route is rendered.
 List<RoutePolylineSpec> routePolylineSpecs({
   required NavigationRouteModel? route,
   required String? displayedFloor,
   required bool indoorEmphasis,
+  NavigationRouteProgress? activeRouteProgress,
+  String? expectedSessionId,
+  int? expectedRouteRevision,
 }) {
   if (route == null) return const [];
   final specs = <RoutePolylineSpec>[];
+  NavigationRouteProgress? progress = activeRouteProgress;
+  if (progress != null) {
+    if (expectedSessionId != null && progress.sessionId != expectedSessionId) {
+      progress = null;
+    } else if (expectedRouteRevision != null &&
+        progress.routeRevision != expectedRouteRevision) {
+      progress = null;
+    } else if (!_progressMatchesRoute(route, progress)) {
+      progress = null;
+    }
+  }
 
   // Segment-based rendering (cross-building + unified same-building), floor-scoped.
   if (route.hasSegments) {
     for (var i = 0; i < route.segments.length; i++) {
       final seg = route.segments[i];
       if (seg.isEmpty) continue;
+      if (progress != null && i < progress.segmentIndex) {
+        continue; // fully traveled segment
+      }
 
       final style = _kSegmentStyles[seg.type];
       if (style == null) continue;
 
       var points = seg.points;
+      var pointFloors = seg.pointFloors;
+
+      if (progress != null && i == progress.segmentIndex) {
+        final trimmed = _trimSegmentPoints(
+          points: points,
+          pointFloors: pointFloors,
+          progress: progress,
+        );
+        points = trimmed.points;
+        pointFloors = trimmed.pointFloors;
+      }
+
       // Truthful per-point floors refine multi-floor indoor legs into the
       // displayed floor's slice. Without aligned point floors the whole leg
       // shows/hides via the visibility rule below, exactly as before.
-      final hasAlignedFloors = seg.pointFloors.length == seg.points.length;
-      final isIndoorLeg = seg.type == RouteSegmentType.indoorRouting ||
+      final hasAlignedFloors = pointFloors.length == points.length;
+      final isIndoorLeg =
+          seg.type == RouteSegmentType.indoorRouting ||
           seg.type == RouteSegmentType.floorTransition;
       if (isIndoorLeg &&
           displayedFloor != null &&
           hasAlignedFloors &&
-          seg.pointFloors.any((f) => f == displayedFloor)) {
+          pointFloors.any((f) => f == displayedFloor)) {
         points = [
-          for (var j = 0; j < seg.points.length; j++)
-            if (seg.pointFloors[j] == displayedFloor) seg.points[j],
+          for (var j = 0; j < points.length; j++)
+            if (pointFloors[j] == displayedFloor) points[j],
         ];
-        if (points.length < 2) continue;
       }
+      if (points.length < 2) continue;
 
       final vis = segmentVisibility(
         type: seg.type,
@@ -270,49 +313,156 @@ List<RoutePolylineSpec> routePolylineSpecs({
       );
       if (!vis.visible) continue;
 
-      specs.add(RoutePolylineSpec(
-        id: 'route_segment_$i',
-        points: points,
-        width: vis.dimmed ? (style.width - 1).clamp(1, 12) : style.width,
-        color: _styleColor(style, dimmed: vis.dimmed),
-        patterns: style.patterns ?? [],
-      ));
+      specs.add(
+        RoutePolylineSpec(
+          id: 'route_segment_$i',
+          points: points,
+          width: vis.dimmed ? (style.width - 1).clamp(1, 12) : style.width,
+          color: _styleColor(style, dimmed: vis.dimmed),
+          patterns: style.patterns ?? [],
+        ),
+      );
     }
     return specs;
   }
 
   // Legacy rendering (non-segment routes), floor-aware for the indoor
   // portion thanks to truthful metadata (Phase 7).
-  if (route.hasOutdoorSegment) {
+  final legacyPoints = _trimLegacyPoints(route.points, progress);
+  final legacyOutdoor = <LatLng>[];
+  final legacyIndoor = <LatLng>[];
+  for (var i = 0; i < legacyPoints.length; i++) {
+    final p = legacyPoints[i];
+    if (p.isOutdoor) {
+      legacyOutdoor.add(p.latLng);
+    } else {
+      legacyIndoor.add(p.latLng);
+    }
+  }
+
+  if (legacyOutdoor.length >= 2) {
     final vis = segmentVisibility(
       type: RouteSegmentType.outdoorWalking,
       floorNumber: null,
       displayedFloor: displayedFloor,
       indoorEmphasis: indoorEmphasis,
     );
-    specs.add(RoutePolylineSpec(
-      id: 'route_outdoor',
-      points: route.outdoorPolylinePoints,
-      width: vis.dimmed ? 4 : 5,
-      color: const Color(0xFF1E88E5)
-          .withValues(alpha: vis.dimmed ? 0.32 : 0.9),
-      patterns: [PatternItem.dot, PatternItem.gap(10)],
-    ));
+    specs.add(
+      RoutePolylineSpec(
+        id: 'route_outdoor',
+        points: legacyOutdoor,
+        width: vis.dimmed ? 4 : 5,
+        color: const Color(
+          0xFF1E88E5,
+        ).withValues(alpha: vis.dimmed ? 0.32 : 0.9),
+        patterns: [PatternItem.dot, PatternItem.gap(10)],
+      ),
+    );
   }
 
-  if (route.hasIndoorSegment) {
+  if (legacyIndoor.length >= 2) {
     final indoorPoints = displayedFloor != null
-        ? route.polylinePointsForFloor(displayedFloor)
-        : route.indoorPolylinePoints;
+        ? legacyPoints
+              .where((p) => !p.isOutdoor && p.floorNumber == displayedFloor)
+              .map((p) => p.latLng)
+              .toList(growable: false)
+        : legacyIndoor;
     if (indoorPoints.length >= 2) {
-      specs.add(RoutePolylineSpec(
-        id: 'route_indoor',
-        points: indoorPoints,
-        width: 6,
-        color: AppTheme.primary.withValues(alpha: 0.85),
-      ));
+      specs.add(
+        RoutePolylineSpec(
+          id: 'route_indoor',
+          points: indoorPoints,
+          width: 6,
+          color: AppTheme.primary.withValues(alpha: 0.85),
+        ),
+      );
     }
   }
 
   return specs;
+}
+
+({List<LatLng> points, List<String> pointFloors}) _trimSegmentPoints({
+  required List<LatLng> points,
+  required List<String> pointFloors,
+  required NavigationRouteProgress progress,
+}) {
+  if (points.isEmpty) return (points: points, pointFloors: pointFloors);
+  final idx = progress.pointIndex.clamp(0, points.length - 1);
+  final t = progress.segmentProgress.clamp(0.0, 1.0);
+  final start = (t >= 0.999 && idx < points.length - 1) ? idx + 1 : idx;
+  final remainingPoints = <LatLng>[progress.snappedPosition];
+  final remainingFloors = <String>[];
+  final hasAlignedFloors = pointFloors.length == points.length;
+
+  String floorFor(int i) => hasAlignedFloors ? pointFloors[i] : '';
+  remainingFloors.add(floorFor(start));
+
+  for (var i = start + 1; i < points.length; i++) {
+    final p = points[i];
+    if (p.latitude == remainingPoints.last.latitude &&
+        p.longitude == remainingPoints.last.longitude) {
+      continue;
+    }
+    remainingPoints.add(p);
+    remainingFloors.add(floorFor(i));
+  }
+
+  if (remainingPoints.length < 2 && start < points.length - 1) {
+    remainingPoints.add(points.last);
+    remainingFloors.add(floorFor(points.length - 1));
+  }
+
+  return (
+    points: remainingPoints,
+    pointFloors: hasAlignedFloors ? remainingFloors : pointFloors,
+  );
+}
+
+List<NavigationRoutePoint> _trimLegacyPoints(
+  List<NavigationRoutePoint> points,
+  NavigationRouteProgress? progress,
+) {
+  if (progress == null || points.isEmpty) return points;
+  if (progress.segmentIndex != 0) return points;
+  final idx = progress.pointIndex.clamp(0, points.length - 1);
+  final t = progress.segmentProgress.clamp(0.0, 1.0);
+  final start = (t >= 0.999 && idx < points.length - 1) ? idx + 1 : idx;
+  final remaining = <NavigationRoutePoint>[
+    NavigationRoutePoint(
+      latitude: progress.snappedPosition.latitude,
+      longitude: progress.snappedPosition.longitude,
+      puid: points[start].puid,
+      buid: points[start].buid,
+      floorNumber: points[start].floorNumber,
+      poisType: points[start].poisType,
+      isOutdoor: points[start].isOutdoor,
+    ),
+  ];
+  for (var i = start + 1; i < points.length; i++) {
+    remaining.add(points[i]);
+  }
+  return remaining;
+}
+
+bool _progressMatchesRoute(
+  NavigationRouteModel route,
+  NavigationRouteProgress progress,
+) {
+  if (progress.segmentIndex < 0 || progress.pointIndex < 0) return false;
+  if (progress.segmentProgress.isNaN || progress.segmentProgress.isInfinite) {
+    return false;
+  }
+  if (route.hasSegments) {
+    if (progress.segmentIndex >= route.segments.length) return false;
+    final seg = route.segments[progress.segmentIndex];
+    if (seg.points.isEmpty) return false;
+    if (progress.pointIndex >= seg.points.length) return false;
+    return true;
+  }
+  // Legacy route is represented as virtual segment 0.
+  if (progress.segmentIndex != 0) return false;
+  if (route.points.isEmpty) return false;
+  if (progress.pointIndex >= route.points.length) return false;
+  return true;
 }

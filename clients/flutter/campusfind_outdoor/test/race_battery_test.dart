@@ -107,6 +107,8 @@ class _GatedRepo implements NavigationRepository {
 
 class _Scope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

@@ -94,6 +94,8 @@ class _StubNavigationRepository implements NavigationRepository {
 
 class _FakeSpaceScope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

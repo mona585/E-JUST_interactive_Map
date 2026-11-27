@@ -32,6 +32,7 @@ class CampusAssetLoader {
     required FloorModel? Function() selectedFloor,
     required void Function(SpaceModel space) onSelectedSpaceRefresh,
     required void Function() onSelectedPoiCleared,
+    AnyplaceApiClient? apiClient,
   }) :
        // ignore: prefer_initializing_formals (private named formals are not allowed)
        _repository = repository,
@@ -46,7 +47,8 @@ class CampusAssetLoader {
        // ignore: prefer_initializing_formals (private named formals are not allowed)
        _onSelectedSpaceRefresh = onSelectedSpaceRefresh,
        // ignore: prefer_initializing_formals (private named formals are not allowed)
-       _onSelectedPoiCleared = onSelectedPoiCleared;
+       _onSelectedPoiCleared = onSelectedPoiCleared,
+       _apiClient = apiClient ?? AnyplaceApiClient();
 
   final SpaceRepository _repository;
   final PoiRepository _poiRepository;
@@ -55,6 +57,7 @@ class CampusAssetLoader {
   final FloorModel? Function() _selectedFloor;
   final void Function(SpaceModel space) _onSelectedSpaceRefresh;
   final void Function() _onSelectedPoiCleared;
+  final AnyplaceApiClient _apiClient;
 
   List<SpaceModel> _spaces = const [];
   bool _isLoading = false;
@@ -81,11 +84,12 @@ class CampusAssetLoader {
   String? _activeRadioMapFloor;
   bool _isRadioMapCached = false;
 
-  // Floorplan State (inert: the indoor floorplan pipeline was removed; the
-  // status surface is retained for the navigation-route scope contract).
+  // Floorplan State
   FloorplanStatus _floorplanStatus = FloorplanStatus.idle;
   FloorplanModel? _activeFloorplan;
   String? _floorplanErrorMessage;
+  int _floorplanRequestId = 0;
+  final Map<String, FloorplanModel> _floorplanCache = {};
 
   // POI State
   PoiStatus _poiStatus = PoiStatus.idle;
@@ -320,6 +324,148 @@ class CampusAssetLoader {
     }
   }
 
+  String _floorplanCacheKey(String buid, String floorNumber) =>
+      '$buid|$floorNumber';
+
+  /// Acquires the floorplan image for the currently selected building/floor and
+  /// prepares it for map overlay rendering.
+  Future<void> loadFloorplanForSelectedFloor({bool forceReload = false}) async {
+    final selectedSpace = _selectedSpace();
+    final selectedFloor = _selectedFloor();
+    final targetBuid = selectedSpace?.buid;
+    final targetFloor = selectedFloor?.floorNumber;
+
+    if (targetBuid == null || targetFloor == null || selectedFloor == null) {
+      resetFloorplanState();
+      _notify();
+      return;
+    }
+
+    final cacheKey = _floorplanCacheKey(targetBuid, targetFloor);
+    final hasBounds =
+        selectedFloor.bottomLeftLat != null &&
+        selectedFloor.bottomLeftLng != null &&
+        selectedFloor.topRightLat != null &&
+        selectedFloor.topRightLng != null;
+    final bottomLeftLat = selectedFloor.bottomLeftLat ?? 0;
+    final bottomLeftLng = selectedFloor.bottomLeftLng ?? 0;
+    final topRightLat = selectedFloor.topRightLat ?? 0;
+    final topRightLng = selectedFloor.topRightLng ?? 0;
+    final boundsValid =
+        hasBounds &&
+        bottomLeftLat != 0 &&
+        bottomLeftLng != 0 &&
+        topRightLat != 0 &&
+        topRightLng != 0 &&
+        bottomLeftLat < topRightLat &&
+        bottomLeftLng < topRightLng;
+
+    if (!boundsValid) {
+      _floorplanRequestId++;
+      _floorplanStatus = FloorplanStatus.unsupported;
+      _activeFloorplan = null;
+      _floorplanErrorMessage =
+          'Floor plan image bounds are unavailable for this floor.';
+      debugPrint(
+        '[CampusAssetLoader] Floorplan bounds missing/invalid for $targetBuid/F$targetFloor',
+      );
+      _notify();
+      return;
+    }
+
+    if (!forceReload) {
+      final cached = _floorplanCache[cacheKey];
+      if (cached != null &&
+          cached.bottomLeftLat == bottomLeftLat &&
+          cached.bottomLeftLng == bottomLeftLng &&
+          cached.topRightLat == topRightLat &&
+          cached.topRightLng == topRightLng &&
+          cached.imageBytes != null &&
+          cached.imageBytes!.isNotEmpty) {
+        _floorplanRequestId++;
+        _floorplanStatus = FloorplanStatus.ready;
+        _activeFloorplan = cached;
+        _floorplanErrorMessage = null;
+        debugPrint(
+          '[CampusAssetLoader] Floorplan cache hit for $targetBuid/F$targetFloor',
+        );
+        _notify();
+        return;
+      }
+    }
+
+    final int requestId = ++_floorplanRequestId;
+    _floorplanStatus = FloorplanStatus.loading;
+    _floorplanErrorMessage = null;
+    _activeFloorplan = null;
+    _notify();
+
+    debugPrint(
+      '[CampusAssetLoader] loadFloorplan: start requestId=$requestId for buid=$targetBuid, floor=$targetFloor',
+    );
+
+    try {
+      final imageBytes = await _apiClient.fetchFloorplanImage(
+        targetBuid,
+        targetFloor,
+      );
+
+      if (requestId != _floorplanRequestId ||
+          _selectedSpace()?.buid != targetBuid ||
+          _selectedFloor()?.floorNumber != targetFloor) {
+        debugPrint(
+          '[CampusAssetLoader] Stale floorplan request $requestId discarded (current: $_floorplanRequestId)',
+        );
+        return;
+      }
+
+      if (imageBytes.isEmpty) {
+        throw const ApiException('Decoded floorplan image is empty.');
+      }
+
+      final model = FloorplanModel(
+        buid: targetBuid,
+        floorNumber: targetFloor,
+        imagePath: '',
+        imageBytes: imageBytes,
+        bottomLeftLat: bottomLeftLat,
+        bottomLeftLng: bottomLeftLng,
+        topRightLat: topRightLat,
+        topRightLng: topRightLng,
+        isCached: false,
+        imageSizeBytes: imageBytes.length,
+      );
+
+      _floorplanCache[cacheKey] = model;
+      _floorplanStatus = FloorplanStatus.ready;
+      _activeFloorplan = model;
+      _floorplanErrorMessage = null;
+      debugPrint(
+        '[CampusAssetLoader] Successfully loaded floorplan for $targetBuid/F$targetFloor (${imageBytes.length} bytes)',
+      );
+    } on ApiException catch (e) {
+      if (requestId != _floorplanRequestId) return;
+      _activeFloorplan = null;
+      _floorplanStatus = FloorplanStatus.error;
+      _floorplanErrorMessage = e.message;
+      debugPrint(
+        '[CampusAssetLoader] Floorplan API error for $targetBuid/F$targetFloor: ${e.message}',
+      );
+    } catch (e) {
+      if (requestId != _floorplanRequestId) return;
+      _activeFloorplan = null;
+      _floorplanStatus = FloorplanStatus.error;
+      _floorplanErrorMessage = 'Error loading floor plan: $e';
+      debugPrint(
+        '[CampusAssetLoader] Unexpected floorplan error for $targetBuid/F$targetFloor: $e',
+      );
+    } finally {
+      if (requestId == _floorplanRequestId) {
+        _notify();
+      }
+    }
+  }
+
   /// Status-field reset only.
   void resetRadioMapState() {
     _radioMapStatus = RadioMapStatus.idle;
@@ -336,9 +482,15 @@ class CampusAssetLoader {
   }
 
   void resetFloorplanState() {
+    _floorplanRequestId++;
     _floorplanStatus = FloorplanStatus.idle;
     _floorplanErrorMessage = null;
     _activeFloorplan = null;
+  }
+
+  /// Invalidates in-flight floorplan requests (used on selection changes).
+  void bumpFloorplanRequestId() {
+    _floorplanRequestId++;
   }
 
   void resetPoiState() {

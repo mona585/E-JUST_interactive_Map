@@ -193,8 +193,8 @@ void main() {
     });
   });
 
-  group('start-point building search scope', () {
-    test('originResults carries buildings with their SpaceModel', () {
+  group('start-point search scope', () {
+    test('originResults carries buildings and supported POIs, not floors', () {
       final service = SearchService();
       service.addSpaces([_space('Library Building', 'b1', 30.86, 29.56)]);
       service.addPois('b1', '0', [_poi('Lib corner desk', 'p1', 'b1')]);
@@ -202,9 +202,19 @@ void main() {
 
       final results = vm.originResults;
       expect(results, isNotEmpty);
-      expect(results.every((r) => r.entityType == 'space'), isTrue);
-      expect(results.every((r) => r.space != null), isTrue);
-      expect(results.any((r) => r.entityType == 'poi'), isFalse);
+      expect(results.any((r) => r.entityType == 'space'), isTrue);
+      expect(results.any((r) => r.entityType == 'poi'), isTrue);
+      expect(results.any((r) => r.entityType == 'floor'), isFalse);
+      expect(
+        results
+            .where((r) => r.entityType == 'space')
+            .every((r) => r.space != null),
+        isTrue,
+      );
+      expect(
+        results.where((r) => r.entityType == 'poi').every((r) => r.poi != null),
+        isTrue,
+      );
     });
   });
 

@@ -99,6 +99,8 @@ class _CountingRepo implements NavigationRepository {
 /// Recording scope: proves exactly what the controller writes into the store.
 class _RecordingScope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

@@ -119,6 +119,8 @@ class _ThrowingClearRepo implements NavigationRepository {
 /// terminateNavigation never propagates scope faults.
 class _Scope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

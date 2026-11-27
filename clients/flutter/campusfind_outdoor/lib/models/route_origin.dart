@@ -22,17 +22,29 @@ class RouteOrigin {
   final DateTime capturedAt;
   final double? accuracyMeters;
 
+  /// Stable identity for route-reuse comparisons. For manual origins this
+  /// should identify the selected entity (e.g. `space:<buid>`, `poi:<puid>`).
+  /// For My Location it should be `my_location`.
+  final String? sourceId;
+
   const RouteOrigin({
     required this.point,
     required this.mode,
     required this.capturedAt,
     this.accuracyMeters,
+    this.sourceId,
   });
 
   bool get isMyLocation => mode == RouteOriginMode.myLocation;
   bool get isManual => mode == RouteOriginMode.manual;
 
+  String get identityKey =>
+      sourceId ??
+      (mode == RouteOriginMode.myLocation
+          ? 'my_location'
+          : 'manual:${point.latitude},${point.longitude}');
+
   @override
   String toString() =>
-      'RouteOrigin(${mode.name}, ${point.latitude}, ${point.longitude})';
+      'RouteOrigin(${mode.name}, ${point.latitude}, ${point.longitude}, $identityKey)';
 }

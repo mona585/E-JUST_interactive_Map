@@ -78,12 +78,32 @@ class CampusRouteCoordinator {
   String? _navigationRouteErrorMessage;
   String? _navigationDestinationPuid;
   int _navigationRouteRequestId = 0;
+  RouteOriginMode? _lastRouteOriginMode;
+  String? _lastRouteOriginIdentity;
+  String? _lastRouteDestinationIdentity;
 
 
   NavigationRouteStatus get navigationRouteStatus => _navigationRouteStatus;
   NavigationRouteModel? get activeNavigationRoute => _activeNavigationRoute;
   String? get navigationRouteErrorMessage => _navigationRouteErrorMessage;
   String? get navigationDestinationPuid => _navigationDestinationPuid;
+  RouteOriginMode? get lastRouteOriginMode => _lastRouteOriginMode;
+  String? get lastRouteOriginIdentity => _lastRouteOriginIdentity;
+  String? get lastRouteDestinationIdentity => _lastRouteDestinationIdentity;
+  bool get isLastRouteManualOrigin =>
+      _lastRouteOriginMode == RouteOriginMode.manual;
+
+  /// True when the current ready/renderable route was calculated for the same
+  /// origin and destination identities. Used to avoid stale-route reuse after
+  /// endpoint changes while allowing safe reuse when nothing changed.
+  bool isRouteCurrentFor({
+    required String originIdentity,
+    required String destinationIdentity,
+  }) {
+    return hasActiveNavigationRoute &&
+        _lastRouteOriginIdentity == originIdentity &&
+        _lastRouteDestinationIdentity == destinationIdentity;
+  }
   bool get isLoadingNavigationRoute =>
       _navigationRouteStatus == NavigationRouteStatus.loading;
   bool get hasActiveNavigationRoute =>
@@ -113,6 +133,9 @@ class CampusRouteCoordinator {
     _activeNavigationRoute = null;
     _navigationRouteErrorMessage = null;
     _navigationDestinationPuid = null;
+    _lastRouteOriginMode = null;
+    _lastRouteOriginIdentity = null;
+    _lastRouteDestinationIdentity = null;
   }
 
   /// Idempotent teardown of the route store (used by canonical termination
@@ -181,6 +204,7 @@ class CampusRouteCoordinator {
         mode: RouteOriginMode.myLocation,
         capturedAt: fix.timestamp,
         accuracyMeters: fix.accuracy,
+        sourceId: 'my_location',
       );
     }
 
@@ -194,6 +218,7 @@ class CampusRouteCoordinator {
         mode: RouteOriginMode.myLocation,
         capturedAt: loc.timestamp,
         accuracyMeters: loc.accuracy,
+        sourceId: 'my_location',
       );
     }
     return null;
@@ -215,9 +240,37 @@ class CampusRouteCoordinator {
     if (routeOrigin != null) {
       // A pre-captured My Location origin is trusted as the stable snapshot for
       // this request; do not replace it. Manual origins are always preserved.
+      if (routeOrigin.mode == RouteOriginMode.manual) {
+        final p = routeOrigin.point;
+        if (!p.latitude.isFinite ||
+            !p.longitude.isFinite ||
+            p.latitude < -90 ||
+            p.latitude > 90 ||
+            p.longitude < -180 ||
+            p.longitude > 180) {
+          _navigationRouteStatus = NavigationRouteStatus.error;
+          _navigationRouteErrorMessage =
+              'Selected origin has invalid coordinates.';
+          _notify();
+          return null;
+        }
+      }
       return routeOrigin;
     }
     if (originOverride != null) {
+      final p = originOverride;
+      if (!p.latitude.isFinite ||
+          !p.longitude.isFinite ||
+          p.latitude < -90 ||
+          p.latitude > 90 ||
+          p.longitude < -180 ||
+          p.longitude > 180) {
+        _navigationRouteStatus = NavigationRouteStatus.error;
+        _navigationRouteErrorMessage =
+            'Selected origin has invalid coordinates.';
+        _notify();
+        return null;
+      }
       return RouteOrigin(
         point: originOverride,
         mode: RouteOriginMode.manual,
@@ -269,6 +322,9 @@ class CampusRouteCoordinator {
       originOverride: originOverride,
     );
     if (resolvedOrigin == null) return;
+    _lastRouteOriginMode = resolvedOrigin.mode;
+    _lastRouteOriginIdentity = resolvedOrigin.identityKey;
+    _lastRouteDestinationIdentity = 'poi:${poi.puid}';
 
     // Save to recent waypoints
     _cacheService?.addRecentWaypoint(poi.puid);
@@ -346,6 +402,9 @@ class CampusRouteCoordinator {
       originOverride: originOverride,
     );
     if (resolvedOrigin == null) return;
+    _lastRouteOriginMode = resolvedOrigin.mode;
+    _lastRouteOriginIdentity = resolvedOrigin.identityKey;
+    _lastRouteDestinationIdentity = 'space:${targetSpace.buid}';
 
     debugPrint(
       '[CampusRouteCoordinator] requestRouteToBuilding: ${targetSpace.name} '
@@ -413,6 +472,9 @@ class CampusRouteCoordinator {
       originOverride: originOverride,
     );
     if (resolvedOrigin == null) return false;
+    _lastRouteOriginMode = resolvedOrigin.mode;
+    _lastRouteOriginIdentity = resolvedOrigin.identityKey;
+    _lastRouteDestinationIdentity = 'gate:${gate.id}';
 
     final destLatLng = LatLng(gate.latitude, gate.longitude);
     final fromLatLng = resolvedOrigin.point;
@@ -452,6 +514,14 @@ class CampusRouteCoordinator {
   /// route request — reusing its request-id machinery unchanged. Returns
   /// true when a renderable route for [target] is in the store afterwards.
   Future<bool> requestRouteForRetarget(PoiModel target) async {
+    // Manual-origin routes are previews only; never retarget into GPS nav.
+    if (_lastRouteOriginMode == RouteOriginMode.manual) {
+      debugPrint(
+        '[SpaceViewModel] retarget blocked: manual-origin preview cannot '
+        'enter real GPS retargeting',
+      );
+      return false;
+    }
     final building = _spaces().where((s) => s.buid == target.buid).firstOrNull;
     if (building == null) {
       debugPrint(

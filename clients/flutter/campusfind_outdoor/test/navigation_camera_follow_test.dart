@@ -60,6 +60,8 @@ class _StreamLocationService implements LocationService {
 
 class _TestSpaceScope extends ChangeNotifier implements NavigationRouteScope {
   @override
+  bool get isLastRouteManualOrigin => false;
+  @override
   NavigationRouteModel? activeNavigationRoute;
   @override
   FloorModel? selectedFloor;

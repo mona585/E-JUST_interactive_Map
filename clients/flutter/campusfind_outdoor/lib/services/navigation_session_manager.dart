@@ -12,6 +12,7 @@ import 'navigation_event_log.dart';
 import 'navigation_floor_transition_handler.dart';
 import 'navigation_gps_guard.dart';
 import 'navigation_pilot_port.dart';
+import 'navigation_active_route_progress_tracker.dart';
 import 'navigation_route_progress_tracker.dart';
 import 'navigation_route_scope.dart';
 import 'navigation_segment_tracker.dart';
@@ -36,9 +37,10 @@ class NavigationSessionManager {
     required NavigationDeviationHandler deviation,
     required NavigationArrivalDetector arrival,
     required NavigationRouteProgressTracker progress,
+    required NavigationActiveRouteProgressTracker activeRouteProgress,
     required NavigationSegmentTracker segment,
     required NavigationGpsGuard gps,
-  // ignore: prefer_initializing_formals (private named formals are not allowed)
+    // ignore: prefer_initializing_formals (private named formals are not allowed)
   }) : _scope = scope,
        // ignore: prefer_initializing_formals (private named formals are not allowed)
        _port = port,
@@ -57,6 +59,8 @@ class NavigationSessionManager {
        // ignore: prefer_initializing_formals (private named formals are not allowed)
        _progress = progress,
        // ignore: prefer_initializing_formals (private named formals are not allowed)
+       _activeRouteProgress = activeRouteProgress,
+       // ignore: prefer_initializing_formals (private named formals are not allowed)
        _segment = segment,
        // ignore: prefer_initializing_formals (private named formals are not allowed)
        _gps = gps;
@@ -70,6 +74,7 @@ class NavigationSessionManager {
   final NavigationDeviationHandler _deviation;
   final NavigationArrivalDetector _arrival;
   final NavigationRouteProgressTracker _progress;
+  final NavigationActiveRouteProgressTracker _activeRouteProgress;
   final NavigationSegmentTracker _segment;
   final NavigationGpsGuard _gps;
 
@@ -100,6 +105,7 @@ class NavigationSessionManager {
   /// Test-only revision bump.
   void bumpRevision() {
     if (_session != null) _session!.routeRevision++;
+    _activeRouteProgress.clear();
   }
 
   void setRouteIncomplete(bool value) => _routeIncomplete = value;
@@ -112,6 +118,7 @@ class NavigationSessionManager {
     assert(!_adoptingRoute, 'reentrant adoptNavigatedRoute detected');
     _adoptingRoute = true;
     try {
+      _activeRouteProgress.clear();
       _scope.adoptNavigatedRoute(route);
     } finally {
       _adoptingRoute = false;
@@ -152,6 +159,8 @@ class NavigationSessionManager {
     _building.resetForPreviewSeed();
     _arrival.resetForPreviewSeed();
     _deviation.resetForPreviewSeed();
+    _progress.clear();
+    _activeRouteProgress.clear();
     _routeIncomplete = false;
     _arrival.resolveAnchor();
 
@@ -172,6 +181,8 @@ class NavigationSessionManager {
     _building.resetForStartActive();
     _floor.resetForStartActive();
     _arrival.resetForStartActive();
+    _progress.clear();
+    _activeRouteProgress.clear();
 
     _machine.transition(NavigationState.activeOutdoor);
     _port.notifyChanged();
@@ -187,12 +198,17 @@ class NavigationSessionManager {
     _segment.resetIndex();
     _gps.resetForEnd();
     _progress.clear();
+    _activeRouteProgress.clear();
     _building.resetForEnd();
     _arrival.resetForEnd();
     _deviation.resetForEnd();
     _routeIncomplete = false;
     if (endedSessionId != null) {
-      _navEvent.navEvent('TERMINATE', detail: 'sid=$endedSessionId', force: true);
+      _navEvent.navEvent(
+        'TERMINATE',
+        detail: 'sid=$endedSessionId',
+        force: true,
+      );
       _navEvent.navEvent('SESSION_END', force: true);
     }
     _port.notifyChanged();
@@ -238,6 +254,7 @@ class NavigationSessionManager {
     _building.resetForRetarget();
     _arrival.resetForRetarget();
     _progress.clear();
+    _activeRouteProgress.clear();
     _deviation.resetForRetarget();
     _routeIncomplete = false;
     _port.notifyChanged();

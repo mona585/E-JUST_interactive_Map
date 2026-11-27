@@ -49,4 +49,8 @@ abstract class NavigationRouteScope implements Listenable {
 
   /// Idempotent teardown of the route store (used by canonical termination).
   void clearNavigationRoute();
+
+  /// True when the currently loaded route was calculated from a manual origin.
+  /// Manual-origin routes are previews and must not start real GPS turn-by-turn.
+  bool get isLastRouteManualOrigin => false;
 }

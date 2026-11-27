@@ -73,7 +73,12 @@ class NavigationEngine {
   }
 
   /// Haversine distance from [p] to the closest point on segment [a]-[b].
-  static double pointToSegmentDistance(LatLng p, LatLng a, LatLng b) {
+  static double pointToSegmentDistance(LatLng p, LatLng a, LatLng b) =>
+      projectOntoSegment(p, a, b).distanceMeters;
+
+  /// Projects [p] onto segment [a]-[b], returning the projected point,
+  /// clamped parametric ratio [t] in [0,1], and Haversine distance in meters.
+  static SegmentProjection projectOntoSegment(LatLng p, LatLng a, LatLng b) {
     final abDist = Geolocator.distanceBetween(
       a.latitude,
       a.longitude,
@@ -81,12 +86,13 @@ class NavigationEngine {
       b.longitude,
     );
     if (abDist < 0.001) {
-      return Geolocator.distanceBetween(
+      final d = Geolocator.distanceBetween(
         p.latitude,
         p.longitude,
         a.latitude,
         a.longitude,
       );
+      return SegmentProjection(point: a, t: 0.0, distanceMeters: d);
     }
 
     final apDist = Geolocator.distanceBetween(
@@ -115,11 +121,29 @@ class NavigationEngine {
       a.longitude + clampedRatio * (b.longitude - a.longitude),
     );
 
-    return Geolocator.distanceBetween(
+    final distance = Geolocator.distanceBetween(
       p.latitude,
       p.longitude,
       projected.latitude,
       projected.longitude,
     );
+    return SegmentProjection(
+      point: projected,
+      t: clampedRatio,
+      distanceMeters: distance,
+    );
   }
+}
+
+/// Result of projecting a point onto a route segment.
+class SegmentProjection {
+  final LatLng point;
+  final double t;
+  final double distanceMeters;
+
+  const SegmentProjection({
+    required this.point,
+    required this.t,
+    required this.distanceMeters,
+  });
 }

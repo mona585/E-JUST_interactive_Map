@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/floor_transition_event.dart';
 import '../models/navigation_route_model.dart';
+import '../models/navigation_route_progress.dart';
 import '../models/poi_model.dart';
 import '../models/position_estimate.dart';
 import '../models/position_fix.dart';
@@ -38,6 +39,7 @@ class NavigationViewModel extends ChangeNotifier
     required LocationViewModel locationProvider,
     NavigationRepository? navigationRepository,
   }) {
+    _scope = spaceProvider;
     _locationProvider = locationProvider;
     _pilot = NavigationPilot(
       scope: spaceProvider,
@@ -48,6 +50,7 @@ class NavigationViewModel extends ChangeNotifier
     _locationProvider.addListener(_onLocationChanged);
   }
 
+  late final NavigationRouteScope _scope;
   late final LocationViewModel _locationProvider;
   late final NavigationPilot _pilot;
 
@@ -151,6 +154,10 @@ class NavigationViewModel extends ChangeNotifier
   // Custom route navigation getters
   RouteProgress? get customRouteProgress => _pilot.customRouteProgress;
   bool get isOnCustomRoute => _pilot.isOnCustomRoute;
+  NavigationRouteProgress? get activeRouteProgress =>
+      _pilot.activeRouteProgress;
+  String? get activeSessionId => _pilot.activeSessionId;
+  int? get activeRouteRevision => _pilot.activeRouteRevision;
 
   /// The current segment being navigated, or null if not started.
   RouteSegment? get currentSegment => _pilot.currentSegment;
@@ -195,7 +202,11 @@ class NavigationViewModel extends ChangeNotifier
 
   /// Transitions from preview to active navigation when the user taps
   /// "Start Directions".
+  ///
+  /// Manual-origin routes are remote previews: active GPS turn-by-turn is not
+  /// started because the device is not physically at the selected origin.
   void startActiveNavigation() {
+    if (_scope.isLastRouteManualOrigin) return;
     _followMode = true;
     _pilot.startActiveNavigation();
   }

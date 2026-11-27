@@ -106,6 +106,8 @@ class _FakePort implements NavigationPilotPort {
 }
 
 class _FakeScope extends ChangeNotifier implements NavigationRouteScope {
+  @override
+  bool get isLastRouteManualOrigin => false;
   _FakeScope();
 
   FloorplanModel? floorplan;

@@ -1,14 +1,18 @@
 import 'dart:async';
 
+import '../config/navigation_config.dart';
 import '../models/floor_transition_event.dart';
 import '../models/navigation_route_model.dart';
+import '../models/navigation_route_progress.dart';
 import '../models/navigation_state.dart';
 import '../models/poi_model.dart';
+import '../models/position_fix.dart';
 import '../models/route_progress.dart';
 import '../models/route_segment.dart';
 import '../models/space_model.dart';
 import '../models/user_location.dart';
 import '../repositories/navigation_repository.dart';
+import 'navigation_active_route_progress_tracker.dart';
 import 'navigation_arrival_detector.dart';
 import 'navigation_building_context_handler.dart';
 import 'navigation_deviation_handler.dart';
@@ -39,13 +43,12 @@ class NavigationPilot {
     required NavigationRouteScope scope,
     required NavigationPilotPort port,
     required NavigationRepository navigationRepository,
-  }) :
-      // ignore: prefer_initializing_formals (private named formals are not allowed)
-      _scope = scope,
-      // ignore: prefer_initializing_formals
-      _port = port,
-      // ignore: prefer_initializing_formals
-      _navigationRepository = navigationRepository {
+  }) : // ignore: prefer_initializing_formals (private named formals are not allowed)
+       _scope = scope, // ignore: prefer_initializing_formals
+       // ignore: prefer_initializing_formals
+       _port = port,
+       // ignore: prefer_initializing_formals
+       _navigationRepository = navigationRepository {
     _eventLog = NavigationEventLog(
       port: _port,
       session: () => _sessionManager.session,
@@ -82,6 +85,7 @@ class NavigationPilot {
       scope: _scope,
       machine: _machine,
     );
+    _activeRouteProgressTracker = NavigationActiveRouteProgressTracker();
     _deviationHandler = NavigationDeviationHandler(
       scope: _scope,
       port: _port,
@@ -118,6 +122,7 @@ class NavigationPilot {
       deviation: _deviationHandler,
       arrival: _arrivalDetector,
       progress: _progressTracker,
+      activeRouteProgress: _activeRouteProgressTracker,
       segment: _segmentTracker,
       gps: _gpsGuard,
     );
@@ -133,6 +138,7 @@ class NavigationPilot {
   late final NavigationFloorTransitionHandler _floorHandler;
   late final NavigationBuildingContextHandler _buildingHandler;
   late final NavigationRouteProgressTracker _progressTracker;
+  late final NavigationActiveRouteProgressTracker _activeRouteProgressTracker;
   late final NavigationDeviationHandler _deviationHandler;
   late final NavigationSegmentTracker _segmentTracker;
   late final NavigationGpsGuard _gpsGuard;
@@ -190,6 +196,11 @@ class NavigationPilot {
   // Custom route navigation getters
   RouteProgress? get customRouteProgress => _progressTracker.progress;
   bool get isOnCustomRoute => _progressTracker.isOnCustomRoute;
+  NavigationRouteProgress? get activeRouteProgress =>
+      _activeRouteProgressTracker.progress;
+
+  String? get activeSessionId => _sessionManager.session?.sessionId;
+  int? get activeRouteRevision => _sessionManager.session?.routeRevision;
 
   /// The current segment being navigated, or null if not started.
   RouteSegment? get currentSegment => _segmentTracker.currentSegment;
@@ -291,6 +302,7 @@ class NavigationPilot {
     }
 
     _progressTracker.update(location);
+    _updateActiveRouteProgress(location, fix);
     _deviationHandler.checkDeviationAndReroute(location);
     _floorHandler.checkFloorTransition(location);
     _buildingHandler.checkBuildingExit(location);
@@ -299,6 +311,38 @@ class NavigationPilot {
     _segmentTracker.checkSegmentTransition(location);
     _arrivalDetector.checkArrival(location);
     _port.notifyChanged();
+  }
+
+  void _updateActiveRouteProgress(UserLocation location, PositionFix? fix) {
+    final session = _sessionManager.session;
+    final route = _activeRoute;
+    if (session == null || route == null || !route.hasRenderablePath) {
+      _activeRouteProgressTracker.clear();
+      return;
+    }
+
+    // Manual-origin previews must never become active GPS navigation; progress
+    // is only meaningful for live active sessions.
+    if (!_machine.state.isSessionLive ||
+        _machine.state == NavigationState.routePreview) {
+      _activeRouteProgressTracker.clear();
+      return;
+    }
+
+    // Only quality-gated, fresh fixes may advance progress.
+    if (fix == null ||
+        fix.status != PositionFixStatus.fresh ||
+        fix.accuracy > NavigationConfig.gpsPoorAccuracyMeters) {
+      return;
+    }
+
+    _activeRouteProgressTracker.update(
+      location: location,
+      route: route,
+      sessionId: session.sessionId,
+      routeRevision: session.routeRevision,
+      maxDistanceFromRouteMeters: NavigationConfig.deviationThreshold,
+    );
   }
 
   // ──────────────────────────────────────────────────────────────
@@ -312,7 +356,8 @@ class NavigationPilot {
   NavigationSession? get sessionForTest => _sessionManager.session;
 
   /// Test-only view of the reroute cooldown stamp (Phase 1).
-  DateTime? get lastRerouteTimeForTest => _deviationHandler.lastRerouteTimeForTest;
+  DateTime? get lastRerouteTimeForTest =>
+      _deviationHandler.lastRerouteTimeForTest;
 
   /// Test-only direct entry into the reroute flow (Phase 1).
   Future<void> debugTriggerReroute() => _deviationHandler.debugTriggerReroute();
