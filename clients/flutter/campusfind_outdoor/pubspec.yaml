@@ -48,6 +48,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  crypto: ^3.0.7
   path_provider_platform_interface: ^2.1.3
   plugin_platform_interface: ^2.1.8
 
@@ -73,6 +74,7 @@ flutter:
     - assets/navigation/university roads.kmz
     - assets/config/university gates.kmz
     - assets/config/gate_policy.json
+    - assets/branding/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
