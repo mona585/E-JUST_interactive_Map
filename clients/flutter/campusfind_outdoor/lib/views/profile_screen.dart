@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/api_config.dart';
 import '../config/theme.dart';
 import '../providers/providers.dart';
+import '../providers/theme_provider.dart';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -44,10 +45,22 @@ class ProfileScreen extends ConsumerWidget {
           const Center(
             child: Text('Student', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           ),
-          const Center(
-            child: Text('Navigator User', style: TextStyle(fontSize: 14, color: AppTheme.textSecondary)),
+          Center(
+            child: Text(
+              'Navigator User',
+              style: TextStyle(
+                fontSize: 14,
+                color: context.appColors.textSecondary,
+              ),
+            ),
           ),
           const SizedBox(height: 32),
+          _SettingsTile(
+            icon: Icons.brightness_6_outlined,
+            title: 'Appearance',
+            subtitle: _themeModeLabel(ref.watch(themeModeProvider)),
+            onTap: () => _showAppearanceDialog(context, ref),
+          ),
           _SettingsTile(
             icon: Icons.dns_outlined,
             title: 'Server URL',
@@ -67,6 +80,65 @@ class ProfileScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+
+  String _themeModeLabel(ThemeMode mode) {
+    switch (mode) {
+      case ThemeMode.light:
+        return 'Light';
+      case ThemeMode.dark:
+        return 'Dark';
+      case ThemeMode.system:
+        return 'System Default';
+    }
+  }
+
+  void _showAppearanceDialog(BuildContext context, WidgetRef ref) {
+    final current = ref.read(themeModeProvider);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Appearance'),
+          contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
+          content: RadioGroup<ThemeMode>(
+            groupValue: current,
+            onChanged: (value) async {
+              if (value == null) return;
+              await ref.read(themeModeProvider.notifier).setMode(value);
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+            },
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RadioListTile<ThemeMode>(
+                  value: ThemeMode.system,
+                  title: Text('System Default'),
+                  subtitle: Text('Follow Android appearance'),
+                  secondary: Icon(Icons.brightness_auto_outlined),
+                ),
+                RadioListTile<ThemeMode>(
+                  value: ThemeMode.light,
+                  title: Text('Light'),
+                  secondary: Icon(Icons.light_mode_outlined),
+                ),
+                RadioListTile<ThemeMode>(
+                  value: ThemeMode.dark,
+                  title: Text('Dark'),
+                  secondary: Icon(Icons.dark_mode_outlined),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -144,7 +216,10 @@ class ProfileScreen extends ConsumerWidget {
                 const SnackBar(content: Text('Quick Access cleared')),
               );
             },
-            child: const Text('Clear', style: TextStyle(color: Colors.red)),
+            child: Text(
+              'Clear',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ),
         ],
       ),
@@ -167,20 +242,21 @@ class _SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Container(
       margin: const EdgeInsets.only(bottom: 4),
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: AppTheme.cardBorder.withValues(alpha: 0.5)),
+          bottom: BorderSide(color: colors.cardBorder.withValues(alpha: 0.5)),
         ),
       ),
       child: ListTile(
-        leading: Icon(icon, color: AppTheme.textSecondary),
+        leading: Icon(icon, color: colors.textSecondary),
         title: Text(title, style: const TextStyle(fontSize: 15)),
         subtitle: subtitle == null
             ? null
-            : Text(subtitle!, style: const TextStyle(fontSize: 12)),
-        trailing: const Icon(Icons.chevron_right, color: AppTheme.textTertiary, size: 20),
+            : Text(subtitle!, style: TextStyle(fontSize: 12, color: colors.textSecondary)),
+        trailing: Icon(Icons.chevron_right, color: colors.textTertiary, size: 20),
         onTap: onTap ?? () {},
       ),
     );

@@ -27,10 +27,10 @@ class NavigationInstructionStrip extends StatelessWidget {
       padding: const EdgeInsets.only(top: 4),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.directions_walk,
             size: 12,
-            color: AppTheme.textTertiary,
+            color: context.appColors.textTertiary,
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -38,9 +38,9 @@ class NavigationInstructionStrip extends StatelessWidget {
               instruction ?? 'Segment ${index + 1}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
-                color: AppTheme.textSecondary,
+                color: context.appColors.textSecondary,
               ),
             ),
           ),

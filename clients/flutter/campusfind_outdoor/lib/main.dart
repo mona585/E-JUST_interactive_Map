@@ -6,6 +6,7 @@ import 'config/constants.dart';
 import 'config/theme.dart';
 import 'datasources/gps_location_service.dart';
 import 'providers/providers.dart';
+import 'providers/theme_provider.dart';
 import 'views/main_shell.dart';
 import 'services/cache_service.dart';
 import 'viewmodels/location_view_model.dart';
@@ -21,6 +22,7 @@ Future<void> main() async {
     locationService: GpsLocationService(),
   );
   final cacheService = CacheService();
+  final initialThemeMode = themeModeFromString(await cacheService.getThemeMode());
   final spaceProvider = SpaceViewModel(cacheService: cacheService);
   final navigationController = NavigationViewModel(
     spaceProvider: spaceProvider,
@@ -41,23 +43,27 @@ Future<void> main() async {
         provider.ChangeNotifierProvider.value(value: navigationController),
       ],
       child: ProviderScope(
-        overrides: [cacheServiceProvider.overrideWithValue(cacheService)],
+        overrides: [
+          cacheServiceProvider.overrideWithValue(cacheService),
+          themeModeProvider.overrideWith(() => ThemeModeNotifier(initialThemeMode)),
+        ],
         child: const CampusFindApp(),
       ),
     ),
   );
 }
 
-class CampusFindApp extends StatelessWidget {
+class CampusFindApp extends ConsumerWidget {
   const CampusFindApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider);
     return MaterialApp(
       title: AppConstants.appName,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.system,
+      themeMode: themeMode,
       home: const RootRouter(),
     );
   }

@@ -32,15 +32,16 @@ class NavigationBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
         child: Material(
-          color: AppTheme.surface,
+          color: colors.cardBackground,
           borderRadius: BorderRadius.circular(16),
           elevation: 6,
-          shadowColor: Colors.black.withValues(alpha: 0.18),
+          shadowColor: colors.shadow,
           child: InkWell(
             onTap: onExpand,
             borderRadius: BorderRadius.circular(16),
@@ -49,7 +50,7 @@ class NavigationBottomBar extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.cardBorder),
+                border: Border.all(color: colors.cardBorder),
               ),
               child: Row(
                 children: [
@@ -58,11 +59,11 @@ class NavigationBottomBar extends StatelessWidget {
                     width: 34,
                     height: 34,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF059669).withValues(alpha: 0.12),
+                      color: colors.success.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(9),
                     ),
-                    child: const Icon(Icons.navigation,
-                        size: 18, color: Color(0xFF059669)),
+                    child: Icon(Icons.navigation,
+                        size: 18, color: colors.success),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -70,35 +71,34 @@ class NavigationBottomBar extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Navigation active',
+                        Text('Navigation active',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 14,
-                                color: AppTheme.textPrimary)),
+                                color: colors.textPrimary)),
                         if (subtitle != null && subtitle!.isNotEmpty)
                           Text(subtitle!,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 11,
-                                  color: AppTheme.textTertiary)),
+                                  color: colors.textTertiary)),
                       ],
                     ),
                   ),
                   IconButton(
                     tooltip: 'Open panel',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.keyboard_arrow_up,
-                        size: 22, color: AppTheme.textSecondary),
+                    icon: Icon(Icons.keyboard_arrow_up,
+                        size: 22, color: colors.textSecondary),
                     onPressed: onExpand,
                   ),
                   IconButton(
                     tooltip: 'End directions',
                     visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close,
-                        size: 22, color: Color(0xFFDC2626)),
+                    icon: Icon(Icons.close, size: 22, color: colors.danger),
                     onPressed: onClose,
                   ),
                 ],

@@ -19,6 +19,7 @@ class PoiDetailCard extends StatelessWidget {
   final String? routeMessage;
   final bool isRouteUnsupported;
   final bool isRoutePartial;
+  final bool isManualOriginRoute;
   final QuickAccessItem Function()? quickAccessItemBuilder;
 
   const PoiDetailCard({
@@ -35,22 +36,24 @@ class PoiDetailCard extends StatelessWidget {
     this.routeMessage,
     this.isRouteUnsupported = false,
     this.isRoutePartial = false,
+    this.isManualOriginRoute = false,
     this.quickAccessItemBuilder,
   });
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: AppTheme.surface,
+          color: colors.cardBackground,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.cardBorder),
+          border: Border.all(color: colors.cardBorder),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
+              color: colors.shadow,
               blurRadius: 12,
               offset: const Offset(0, 2),
             ),
@@ -81,10 +84,10 @@ class PoiDetailCard extends StatelessWidget {
                     children: [
                       Text(
                         poi.name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.textPrimary,
+                          color: colors.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -125,9 +128,9 @@ class PoiDetailCard extends StatelessWidget {
                               fit: BoxFit.scaleDown,
                               child: Text(
                                 'Floor ${poi.floorNumber}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
-                                  color: AppTheme.textSecondary,
+                                  color: colors.textSecondary,
                                 ),
                               ),
                             ),
@@ -139,7 +142,7 @@ class PoiDetailCard extends StatelessWidget {
                 ),
                 IconButton(
                   onPressed: onClose,
-                  icon: const Icon(Icons.close, color: AppTheme.textSecondary),
+                  icon: Icon(Icons.close, color: colors.textSecondary),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                   splashRadius: 20,
@@ -156,9 +159,9 @@ class PoiDetailCard extends StatelessWidget {
               const SizedBox(height: 12),
               Text(
                 poi.description!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
-                  color: AppTheme.textSecondary,
+                  color: colors.textSecondary,
                   height: 1.3,
                 ),
               ),
@@ -166,10 +169,10 @@ class PoiDetailCard extends StatelessWidget {
             const SizedBox(height: 10),
             Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.my_location,
                   size: 13,
-                  color: AppTheme.textSecondary,
+                  color: colors.textSecondary,
                 ),
                 const SizedBox(width: 6),
                 // Phase 4 hosting note: this card now renders inside the
@@ -181,10 +184,10 @@ class PoiDetailCard extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Text(
                       '${poi.latitude.toStringAsFixed(6)}, ${poi.longitude.toStringAsFixed(6)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontFamily: 'monospace',
-                        color: AppTheme.textSecondary,
+                        color: colors.textSecondary,
                       ),
                     ),
                   ),
@@ -201,8 +204,8 @@ class PoiDetailCard extends StatelessWidget {
                   icon: const Icon(Icons.stop_circle, size: 18),
                   label: const Text('End Navigation'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFDC2626),
-                    foregroundColor: Colors.white,
+                    backgroundColor: colors.danger,
+                    foregroundColor: colors.onDanger,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -218,11 +221,24 @@ class PoiDetailCard extends StatelessWidget {
                     Expanded(
                       child: ElevatedButton.icon(
                         onPressed: onStartDirections,
-                        icon: const Icon(Icons.play_arrow, size: 20),
-                        label: const Text('Start Directions'),
+                        icon: Icon(
+                          isManualOriginRoute
+                              ? Icons.visibility
+                              : Icons.play_arrow,
+                          size: 20,
+                        ),
+                        label: Text(
+                          isManualOriginRoute
+                              ? 'Route Preview'
+                              : 'Start Directions',
+                        ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF059669),
-                          foregroundColor: Colors.white,
+                          backgroundColor: isManualOriginRoute
+                              ? AppTheme.primary
+                              : colors.success,
+                          foregroundColor: isManualOriginRoute
+                              ? Colors.white
+                              : colors.onSuccess,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -234,8 +250,8 @@ class PoiDetailCard extends StatelessWidget {
                     OutlinedButton(
                       onPressed: onClearRoute,
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.textPrimary,
-                        side: const BorderSide(color: AppTheme.cardBorder),
+                        foregroundColor: colors.textPrimary,
+                        side: BorderSide(color: colors.cardBorder),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 12,
@@ -290,21 +306,21 @@ class PoiDetailCard extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: hasActiveRoute && !isRoutePartial
-                      ? const Color(0xFF059669).withValues(alpha: 0.08)
+                      ? colors.success.withValues(alpha: 0.12)
                       : hasActiveRoute
-                      ? const Color(0xFFB45309).withValues(alpha: 0.08)
+                      ? colors.warning.withValues(alpha: 0.12)
                       : isRouteUnsupported
-                      ? const Color(0xFFF5F5F5)
-                      : const Color(0xFFDC2626).withValues(alpha: 0.08),
+                      ? colors.cardBackground
+                      : colors.danger.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: hasActiveRoute && !isRoutePartial
-                        ? const Color(0xFF059669).withValues(alpha: 0.2)
+                        ? colors.success.withValues(alpha: 0.25)
                         : hasActiveRoute
-                        ? const Color(0xFFB45309).withValues(alpha: 0.2)
+                        ? colors.warning.withValues(alpha: 0.25)
                         : isRouteUnsupported
-                        ? AppTheme.cardBorder
-                        : const Color(0xFFDC2626).withValues(alpha: 0.2),
+                        ? colors.cardBorder
+                        : colors.danger.withValues(alpha: 0.25),
                   ),
                 ),
                 child: Text(
@@ -312,12 +328,12 @@ class PoiDetailCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     color: hasActiveRoute && !isRoutePartial
-                        ? const Color(0xFF059669)
+                        ? colors.success
                         : hasActiveRoute
-                        ? const Color(0xFFB45309)
+                        ? colors.warning
                         : isRouteUnsupported
-                        ? AppTheme.textSecondary
-                        : const Color(0xFFDC2626),
+                        ? colors.textSecondary
+                        : colors.danger,
                   ),
                 ),
               ),

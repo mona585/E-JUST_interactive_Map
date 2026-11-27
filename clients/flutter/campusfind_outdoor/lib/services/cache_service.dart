@@ -92,6 +92,16 @@ class CacheService {
     await setQuickAccessItems(const []);
   }
 
+  // ---- Theme mode ----
+  Future<String?> getThemeMode() async {
+    final prefs = await _ensurePrefs();
+    return prefs.getString(AppConstants.prefThemeMode);
+  }
+
+  Future<void> setThemeMode(String mode) async {
+    await _setString(AppConstants.prefThemeMode, mode);
+  }
+
   // ---- Campus selection ----
   Future<String?> getSelectedCampusId() async {
     final prefs = await _ensurePrefs();

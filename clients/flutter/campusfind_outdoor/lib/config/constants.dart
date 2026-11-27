@@ -28,6 +28,7 @@ class AppConstants {
   static const String prefSavedPois = 'saved_pois';
   static const String prefQuickAccess = 'quick_access';
   static const String prefHasCompletedOnboarding = 'onboarding_done';
+  static const String prefThemeMode = 'theme_mode';
 
   /// SharedPreferences key storing the dataset epoch this device's local
   /// data (Quick Access, Recent Waypoints, disk caches) belongs to.

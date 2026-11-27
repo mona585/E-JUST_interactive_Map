@@ -23,6 +23,7 @@ class ArrivalBanner extends StatelessWidget {
       builder: (context, nav, _) {
         if (!nav.isArrived) return const SizedBox.shrink();
         final destination = nav.destinationSpace?.name ?? 'destination';
+        final colors = context.appColors;
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -33,14 +34,14 @@ class ArrivalBanner extends StatelessWidget {
               vertical: 10,
             ),
             decoration: BoxDecoration(
-              color: AppTheme.surface,
+              color: colors.cardBackground,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: const Color(0xFF059669).withValues(alpha: 0.4),
+                color: colors.success.withValues(alpha: 0.4),
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.08),
+                  color: colors.shadow,
                   blurRadius: 8,
                   offset: const Offset(0, 2),
                 ),
@@ -48,10 +49,10 @@ class ArrivalBanner extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.where_to_vote,
                   size: 18,
-                  color: Color(0xFF059669),
+                  color: colors.success,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -59,10 +60,10 @@ class ArrivalBanner extends StatelessWidget {
                     'Arrived at $destination',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
+                      color: colors.textPrimary,
                     ),
                   ),
                 ),
@@ -75,15 +76,15 @@ class ArrivalBanner extends StatelessWidget {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF059669),
+                      color: colors.success,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Done',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: Colors.white,
+                        color: colors.onSuccess,
                       ),
                     ),
                   ),

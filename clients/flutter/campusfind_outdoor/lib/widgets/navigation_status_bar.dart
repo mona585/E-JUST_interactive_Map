@@ -22,18 +22,19 @@ class NavigationStatusBar extends StatelessWidget {
     return Consumer<NavigationViewModel>(
       builder: (context, nav, _) {
         final arrived = nav.isArrived;
+        final colors = context.appColors;
         return Container(
           padding: const EdgeInsets.symmetric(
             horizontal: 14,
             vertical: 10,
           ),
           decoration: BoxDecoration(
-            color: AppTheme.surface,
+            color: colors.cardBackground,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppTheme.cardBorder),
+            border: Border.all(color: colors.cardBorder),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.08),
+                color: colors.shadow,
                 blurRadius: 8,
                 offset: const Offset(0, 2),
               ),
@@ -44,7 +45,7 @@ class NavigationStatusBar extends StatelessWidget {
               Icon(
                 _statusIcon(nav),
                 size: 16,
-                color: _statusIconColor(nav),
+                color: _statusIconColor(nav, colors),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -65,20 +66,18 @@ class NavigationStatusBar extends StatelessWidget {
                         fontSize: 12,
                         fontWeight:
                             arrived ? FontWeight.w700 : FontWeight.w600,
-                        color: arrived
-                            ? const Color(0xFF059669)
-                            : AppTheme.textPrimary,
+                        color: arrived ? colors.success : colors.textPrimary,
                       ),
                     ),
                     NavigationInstructionStrip(nav: nav),
                     if (nav.isRerouting)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           'Recalculating route...',
                           style: TextStyle(
                             fontSize: 10,
-                            color: Color(0xFFDC2626),
+                            color: colors.danger,
                           ),
                         ),
                       ),
@@ -89,9 +88,9 @@ class NavigationStatusBar extends StatelessWidget {
                           nav.activeRoute?.partialRouteWarning ??
                               'Route incomplete — follow the available path and '
                                   'navigate manually where needed',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 10,
-                            color: Color(0xFFB45309),
+                            color: colors.warning,
                           ),
                         ),
                       ),
@@ -115,13 +114,13 @@ class NavigationStatusBar extends StatelessWidget {
             : Icons.gps_fixed;
   }
 
-  Color _statusIconColor(NavigationViewModel nav) {
-    if (nav.isArrived) return const Color(0xFF059669);
-    if (nav.isPaused) return const Color(0xFFF59E0B);
+  Color _statusIconColor(NavigationViewModel nav, AppSemanticColors colors) {
+    if (nav.isArrived) return colors.success;
+    if (nav.isPaused) return colors.warning;
     return nav.subState == NavigationSubState.indoor
-        ? const Color(0xFF0D9488)
+        ? colors.info
         : nav.subState == NavigationSubState.transitioning
-            ? const Color(0xFFF59E0B)
+            ? colors.warning
             : AppTheme.primary;
   }
 }

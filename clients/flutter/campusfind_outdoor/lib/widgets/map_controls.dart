@@ -33,6 +33,7 @@ class MapControls extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _buildControlButton(
+          context: context,
           icon: isFollowSuspended
               ? Icons.near_me
               : (isLocating
@@ -44,23 +45,28 @@ class MapControls extends StatelessWidget {
           onPressed: onRecenter,
           iconColor: isFollowSuspended
               ? Colors.white
-              : (isTrackingLocation ? AppTheme.primary : AppTheme.textPrimary),
+              : (isTrackingLocation
+                  ? AppTheme.primary
+                  : context.appColors.textPrimary),
           highlight: isFollowSuspended,
         ),
         const SizedBox(height: 10),
         _buildControlButton(
+          context: context,
           icon: Icons.add,
           tooltip: 'Zoom In',
           onPressed: onZoomIn,
         ),
         const SizedBox(height: 6),
         _buildControlButton(
+          context: context,
           icon: Icons.remove,
           tooltip: 'Zoom Out',
           onPressed: onZoomOut,
         ),
         const SizedBox(height: 10),
         _buildControlButton(
+          context: context,
           icon: isLoading ? Icons.hourglass_top : Icons.refresh,
           tooltip: 'Reload Buildings from Server',
           onPressed: isLoading ? null : onReload,
@@ -70,19 +76,22 @@ class MapControls extends StatelessWidget {
   }
 
   Widget _buildControlButton({
+    required BuildContext context,
     required IconData icon,
     required String tooltip,
     required VoidCallback? onPressed,
     bool highlight = false,
-    Color iconColor = AppTheme.textPrimary,
+    Color? iconColor,
   }) {
+    final colors = context.appColors;
+    final resolvedIconColor = iconColor ?? colors.textPrimary;
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: highlight ? AppTheme.primary : AppTheme.surface,
+        color: highlight ? AppTheme.primary : colors.cardBackground,
         borderRadius: BorderRadius.circular(14),
         elevation: 4,
-        shadowColor: Colors.black.withValues(alpha: 0.1),
+        shadowColor: colors.shadow,
         child: InkWell(
           onTap: onPressed,
           borderRadius: BorderRadius.circular(14),
@@ -93,16 +102,14 @@ class MapControls extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: highlight
-                    ? AppTheme.primary
-                    : AppTheme.cardBorder,
+                color: highlight ? AppTheme.primary : colors.cardBorder,
                 width: 1,
               ),
             ),
             child: Icon(
               icon,
               size: 20,
-              color: highlight ? Colors.white : iconColor,
+              color: highlight ? Colors.white : resolvedIconColor,
             ),
           ),
         ),

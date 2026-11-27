@@ -51,12 +51,12 @@ class MapTopBar extends ConsumerWidget implements PreferredSizeWidget {
                         vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        color: AppTheme.surface,
+                        color: context.appColors.cardBackground,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppTheme.cardBorder),
+                        border: Border.all(color: context.appColors.cardBorder),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.08),
+                            color: context.appColors.shadow,
                             blurRadius: 8,
                             offset: const Offset(0, 2),
                           ),
@@ -64,17 +64,17 @@ class MapTopBar extends ConsumerWidget implements PreferredSizeWidget {
                       ),
                       child: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.search,
-                            color: AppTheme.textTertiary,
+                            color: context.appColors.textTertiary,
                             size: 20,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               _searchHint,
-                              style: const TextStyle(
-                                color: AppTheme.textTertiary,
+                              style: TextStyle(
+                                color: context.appColors.textTertiary,
                                 fontSize: 14,
                               ),
                             ),
@@ -87,21 +87,21 @@ class MapTopBar extends ConsumerWidget implements PreferredSizeWidget {
                 const SizedBox(width: 8),
                 Container(
                   decoration: BoxDecoration(
-                    color: AppTheme.surface,
+                    color: context.appColors.cardBackground,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.cardBorder),
+                    border: Border.all(color: context.appColors.cardBorder),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
+                        color: context.appColors.shadow,
                         blurRadius: 8,
                         offset: const Offset(0, 2),
                       ),
                     ],
                   ),
                   child: IconButton(
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.person_outline,
-                      color: AppTheme.textSecondary,
+                      color: context.appColors.textSecondary,
                       size: 22,
                     ),
                     onPressed: () {
@@ -137,10 +137,10 @@ class MapTopBar extends ConsumerWidget implements PreferredSizeWidget {
                           ),
                         )
                       else
-                        const Icon(
+                        Icon(
                           Icons.error_outline,
                           size: 13,
-                          color: Color(0xFFDC2626),
+                          color: context.appColors.danger,
                         ),
                       const SizedBox(width: 6),
                       Text(
@@ -151,8 +151,8 @@ class MapTopBar extends ConsumerWidget implements PreferredSizeWidget {
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                           color: hasSpacesError
-                              ? const Color(0xFFDC2626)
-                              : AppTheme.textSecondary,
+                              ? context.appColors.danger
+                              : context.appColors.textSecondary,
                         ),
                       ),
                     ],

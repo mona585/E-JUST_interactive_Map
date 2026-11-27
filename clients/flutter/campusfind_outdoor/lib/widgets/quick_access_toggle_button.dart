@@ -42,7 +42,7 @@ class QuickAccessToggleButton extends ConsumerWidget {
           },
           icon: Icon(
             isSaved ? Icons.bookmark : Icons.bookmark_border,
-            color: isSaved ? AppTheme.primary : AppTheme.textSecondary,
+            color: isSaved ? AppTheme.primary : context.appColors.textSecondary,
           ),
           tooltip: isSaved
               ? 'Remove from Quick Access'

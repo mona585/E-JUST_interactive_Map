@@ -13,6 +13,7 @@ import '../config/map_config.dart';
 import '../config/navigation_config.dart';
 import '../config/theme.dart';
 import '../datasources/device_heading_service.dart';
+import '../models/campus_asset_status.dart';
 import '../models/campus_gate.dart';
 import '../models/custom_route_model.dart';
 import '../models/space_model.dart';
@@ -98,6 +99,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   // Cached non-user markers so heading-only updates don't rebuild everything.
   Set<Marker> _baseMarkersCache = <Marker>{};
   String? _baseMarkersSignature;
+
+  // Cached floorplan overlay so active floorplan rendering stays stable.
+  String? _floorplanOverlayKey;
+  GroundOverlay? _floorplanOverlayCache;
 
   // Heading tracking for Google Maps-style camera rotation
   double _currentHeading = 0.0; // Smoothed heading applied to camera + marker
@@ -415,6 +420,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   /// One-time listener that centers the map on the user's first valid location.
+  static const String _darkMapStyle = '''[
+  {"elementType":"geometry","stylers":[{"color":"#212121"}]},
+  {"elementType":"labels.icon","stylers":[{"visibility":"off"}]},
+  {"elementType":"labels.text.fill","stylers":[{"color":"#757575"}]},
+  {"elementType":"labels.text.stroke","stylers":[{"color":"#212121"}]},
+  {"featureType":"administrative","elementType":"geometry","stylers":[{"color":"#757575"}]},
+  {"featureType":"poi","elementType":"labels.text.fill","stylers":[{"color":"#757575"}]},
+  {"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#181818"}]},
+  {"featureType":"poi.park","elementType":"labels.text.fill","stylers":[{"color":"#616161"}]},
+  {"featureType":"road","elementType":"geometry.fill","stylers":[{"color":"#2c2c2c"}]},
+  {"featureType":"road","elementType":"labels.text.fill","stylers":[{"color":"#8a8a8a"}]},
+  {"featureType":"road.arterial","elementType":"geometry","stylers":[{"color":"#373737"}]},
+  {"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#3c3c3c"}]},
+  {"featureType":"road.highway.controlled_access","elementType":"geometry","stylers":[{"color":"#4e4e4e"}]},
+  {"featureType":"road.local","elementType":"labels.text.fill","stylers":[{"color":"#616161"}]},
+  {"featureType":"transit","elementType":"labels.text.fill","stylers":[{"color":"#757575"}]},
+  {"featureType":"water","elementType":"geometry","stylers":[{"color":"#000000"}]},
+  {"featureType":"water","elementType":"labels.text.fill","stylers":[{"color":"#3d3d3d"}]}
+]''';
+
   void _checkInitialCentering() {
     if (_hasInitialCentering) return;
     // ADDITIONAL REQUIREMENT: while the campus overview owns the camera
@@ -905,8 +930,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
             heldPosition: nav.heldPositionDuringTransition,
             currentLocation: userLoc,
           );
-          final heading =
-              userLoc.heading > 0.5 ? userLoc.heading : _currentHeading;
+          final heading = userLoc.heading > 0.5
+              ? userLoc.heading
+              : _currentHeading;
           _recenterInProgress = false;
           _followUserPosition(
             (display ?? userLoc).latLng,
@@ -928,7 +954,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           SnackBar(
             content: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.location_off,
                   color: AppTheme.primary,
                   size: 18,
@@ -937,12 +963,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 Expanded(child: Text(message)),
               ],
             ),
-            backgroundColor: AppTheme.surface,
+            backgroundColor: context.appColors.cardBackground,
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 3),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
-              side: const BorderSide(color: AppTheme.cardBorder),
+              side: BorderSide(color: context.appColors.cardBorder),
             ),
           ),
         );
@@ -1302,6 +1328,41 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
+  Set<GroundOverlay> _buildGroundOverlays(SpaceViewModel spaceProvider) {
+    final floorplan = spaceProvider.activeFloorplan;
+    if (!spaceProvider.hasActiveFloorplan ||
+        floorplan == null ||
+        floorplan.imageBytes == null ||
+        floorplan.imageBytes!.isEmpty ||
+        !floorplan.hasValidBounds) {
+      _floorplanOverlayKey = null;
+      _floorplanOverlayCache = null;
+      return const <GroundOverlay>{};
+    }
+
+    final key =
+        '${floorplan.buid}|${floorplan.floorNumber}|${floorplan.imageSizeBytes}';
+    if (_floorplanOverlayKey == key && _floorplanOverlayCache != null) {
+      return {_floorplanOverlayCache!};
+    }
+
+    final overlay = GroundOverlay.fromBounds(
+      groundOverlayId: GroundOverlayId(
+        'floorplan_${floorplan.buid}_${floorplan.floorNumber}',
+      ),
+      bounds: floorplan.bounds,
+      image: BitmapDescriptor.bytes(
+        floorplan.imageBytes!,
+        bitmapScaling: MapBitmapScaling.none,
+      ),
+      zIndex: 0,
+    );
+
+    _floorplanOverlayKey = key;
+    _floorplanOverlayCache = overlay;
+    return {overlay};
+  }
+
   /// Build polylines for navigation routes and custom KMZ routes.
   ///
   /// PHASE 12: rendering is a pure projection of (route store, display
@@ -1364,6 +1425,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       route: route,
       displayedFloor: displayedFloor,
       indoorEmphasis: indoorEmphasis,
+      activeRouteProgress: (nav?.isActive ?? false)
+          ? nav?.activeRouteProgress
+          : null,
+      expectedSessionId: nav?.activeSessionId,
+      expectedRouteRevision: nav?.activeRouteRevision,
     )) {
       polylines.add(
         Polyline(
@@ -1390,6 +1456,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
         );
         final navFollowMode = context.select<NavigationViewModel, bool>(
           (nav) => nav.followMode,
+        );
+        // Rebuild when active route progress advances so the remaining polyline
+        // updates without relying on unrelated rebuilds.
+        context.select<NavigationViewModel, double?>(
+          (nav) => nav.activeRouteProgress?.distanceTraveledMeters,
+        );
+        context.select<NavigationViewModel, int?>(
+          (nav) => nav.activeRouteRevision,
         );
         final nav = context.read<NavigationViewModel>();
         final mapVm = MapViewModel(
@@ -1445,6 +1519,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               ValueListenableBuilder<double?>(
                 valueListenable: _markerHeadingNotifier,
                 builder: (context, heading, _) {
+                  final isDark = Theme.of(context).brightness == Brightness.dark;
                   return GoogleMap(
                     initialCameraPosition: CameraPosition(
                       target: initialTarget,
@@ -1458,6 +1533,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           : 0.0,
                     ),
                     mapType: MapConfig.mapType,
+                    style: isDark ? _darkMapStyle : null,
                     onMapCreated: (controller) {
                       _mapController = controller;
                       // If location was already acquired before map creation, center now
@@ -1500,6 +1576,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     zoomControlsEnabled: false,
                     compassEnabled: false,
                     mapToolbarEnabled: false,
+                    groundOverlays: _buildGroundOverlays(spaceProvider),
                     markers: {
                       ..._buildBaseMarkers(spaceProvider, selectedSpace),
                       if (_buildUserMarker(displayLocation)
@@ -1537,6 +1614,92 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   ),
                 ),
               ),
+
+              if (spaceProvider.selectedFloor != null &&
+                  (spaceProvider.isLoadingFloorplan ||
+                      spaceProvider.floorplanStatus == FloorplanStatus.error ||
+                      spaceProvider.floorplanStatus ==
+                          FloorplanStatus.unsupported))
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  right: 72,
+                  child: SafeArea(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Material(
+                        color: context.appColors.cardBackground.withValues(alpha: 0.96),
+                        elevation: 1,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (spaceProvider.isLoadingFloorplan)
+                                const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  Icons.layers_clear_outlined,
+                                  size: 16,
+                                  color:
+                                      spaceProvider.floorplanStatus ==
+                                          FloorplanStatus.error
+                                      ? AppTheme.error
+                                      : context.appColors.textSecondary,
+                                ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  spaceProvider.isLoadingFloorplan
+                                      ? 'Loading floor plan…'
+                                      : (spaceProvider.floorplanErrorMessage ??
+                                            'Floor plan unavailable for this floor.'),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color:
+                                        spaceProvider.floorplanStatus ==
+                                            FloorplanStatus.error
+                                        ? AppTheme.error
+                                        : context.appColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                              if (spaceProvider.floorplanStatus ==
+                                  FloorplanStatus.error) ...[
+                                const SizedBox(width: 8),
+                                TextButton(
+                                  onPressed: () => spaceProvider
+                                      .loadFloorplanForSelectedFloor(
+                                        forceReload: true,
+                                      ),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                    minimumSize: const Size(0, 32),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: Text('Retry'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
 
               // 4. Gate selection card: rendered in the shared bottom
               //    selection/detail panel (CampusContentPanel), NOT as a top

@@ -53,17 +53,18 @@ class GateDetailCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.appColors;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: AppTheme.surface,
+          color: colors.cardBackground,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.cardBorder),
+          border: Border.all(color: colors.cardBorder),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
+              color: colors.shadow,
               blurRadius: 12,
               offset: const Offset(0, 2),
             ),
@@ -91,10 +92,10 @@ class GateDetailCard extends StatelessWidget {
                     children: [
                       Text(
                         '${gate.name} (${gate.id})',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.textPrimary,
+                          color: colors.textPrimary,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -112,8 +113,7 @@ class GateDetailCard extends StatelessWidget {
                 if (onClose != null)
                   IconButton(
                     onPressed: onClose,
-                    icon: const Icon(Icons.close,
-                        color: AppTheme.textSecondary),
+                    icon: Icon(Icons.close, color: colors.textSecondary),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                     splashRadius: 20,
@@ -123,18 +123,17 @@ class GateDetailCard extends StatelessWidget {
             const SizedBox(height: 10),
             Row(
               children: [
-                const Icon(Icons.my_location,
-                    size: 13, color: AppTheme.textSecondary),
+                Icon(Icons.my_location, size: 13, color: colors.textSecondary),
                 const SizedBox(width: 6),
                 Flexible(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
                       '${gate.latitude.toStringAsFixed(6)}, ${gate.longitude.toStringAsFixed(6)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
                         fontFamily: 'monospace',
-                        color: AppTheme.textSecondary,
+                        color: colors.textSecondary,
                       ),
                     ),
                   ),
@@ -150,8 +149,8 @@ class GateDetailCard extends StatelessWidget {
                   icon: const Icon(Icons.stop_circle, size: 18),
                   label: const Text('End Navigation'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFDC2626),
-                    foregroundColor: Colors.white,
+                    backgroundColor: colors.danger,
+                    foregroundColor: colors.onDanger,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -165,12 +164,12 @@ class GateDetailCard extends StatelessWidget {
                 child: ElevatedButton.icon(
                   onPressed: isLoadingRoute ? null : onNavigate,
                   icon: isLoadingRoute
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 14,
                           height: 14,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Colors.white,
+                            color: colors.onSuccess,
                           ),
                         )
                       : const Icon(Icons.directions, size: 18),
@@ -197,25 +196,19 @@ class GateDetailCard extends StatelessWidget {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: (isRoutePartial
-                          ? const Color(0xFFB45309)
-                          : const Color(0xFF0E9F6E))
-                      .withValues(alpha: 0.08),
+                  color: (isRoutePartial ? colors.warning : _gateAccent)
+                      .withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: (isRoutePartial
-                            ? const Color(0xFFB45309)
-                            : const Color(0xFF0E9F6E))
-                        .withValues(alpha: 0.2),
+                    color: (isRoutePartial ? colors.warning : _gateAccent)
+                        .withValues(alpha: 0.25),
                   ),
                 ),
                 child: Text(
                   routeMessage!,
                   style: TextStyle(
                     fontSize: 12,
-                    color: isRoutePartial
-                        ? const Color(0xFFB45309)
-                        : const Color(0xFF0E9F6E),
+                    color: isRoutePartial ? colors.warning : _gateAccent,
                   ),
                 ),
               ),

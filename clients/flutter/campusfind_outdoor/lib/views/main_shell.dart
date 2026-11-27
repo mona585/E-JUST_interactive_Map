@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart' as provider;
 
+import '../config/theme.dart';
 import '../providers/connectivity_provider.dart';
 import '../viewmodels/location_view_model.dart';
 import '../providers/panel_provider.dart';
@@ -105,7 +106,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         children: [
           if (permDenied)
             Material(
-              color: const Color(0xFFFEE2E2),
+              color: context.appColors.dangerContainer,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -113,17 +114,17 @@ class _MainShellState extends ConsumerState<MainShell> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.location_off,
                       size: 16,
-                      color: Color(0xFFB91C1C),
+                      color: context.appColors.danger,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         loc.errorMessage ?? 'Location permission required',
-                        style: const TextStyle(
-                          color: Color(0xFFB91C1C),
+                        style: TextStyle(
+                          color: context.appColors.danger,
                           fontSize: 13,
                         ),
                       ),
@@ -142,7 +143,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                                 LocationStateStatus.permissionDeniedForever
                             ? 'Settings'
                             : 'Grant',
-                        style: const TextStyle(color: Color(0xFFB91C1C)),
+                        style: TextStyle(color: context.appColors.danger),
                       ),
                     ),
                   ],
@@ -151,7 +152,7 @@ class _MainShellState extends ConsumerState<MainShell> {
             ),
           if (!online)
             Material(
-              color: const Color(0xFFFFF3E0),
+              color: context.appColors.warningContainer,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -159,26 +160,26 @@ class _MainShellState extends ConsumerState<MainShell> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.cloud_off,
                       size: 16,
-                      color: Color(0xFFE65100),
+                      color: context.appColors.warning,
                     ),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Offline — showing cached campus data',
                         style: TextStyle(
-                          color: Color(0xFFE65100),
+                          color: context.appColors.warning,
                           fontSize: 13,
                         ),
                       ),
                     ),
                     TextButton(
                       onPressed: () => ref.invalidate(isOnlineProvider),
-                      child: const Text(
+                      child: Text(
                         'Retry',
-                        style: TextStyle(color: Color(0xFFE65100)),
+                        style: TextStyle(color: context.appColors.warning),
                       ),
                     ),
                   ],

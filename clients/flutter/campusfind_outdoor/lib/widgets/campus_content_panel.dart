@@ -3,9 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:provider/provider.dart' as provider;
 
 import '../config/theme.dart';
+import '../models/campus_gate.dart';
 import '../models/poi_model.dart';
 import '../models/quick_access_item.dart';
+import '../models/route_origin.dart';
 import '../models/space_model.dart';
+import '../providers/directions_provider.dart';
 import '../providers/panel_provider.dart';
 import '../providers/search_provider.dart';
 import '../services/service_query.dart';
@@ -241,7 +244,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
       duration: const Duration(milliseconds: 0),
       height: screenHeight * _currentFraction,
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: context.appColors.cardBackground,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         boxShadow: [
           BoxShadow(
@@ -268,7 +271,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: AppTheme.cardBorder,
+                      color: context.appColors.cardBorder,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -281,7 +284,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
 
           Container(
             height: 1,
-            color: AppTheme.cardBorder.withValues(alpha: 0.5),
+            color: context.appColors.cardBorder.withValues(alpha: 0.5),
           ),
 
           Expanded(child: _buildBody(view, tab)),
@@ -385,10 +388,10 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
             IconButton(
               visualDensity: VisualDensity.compact,
               tooltip: 'Back',
-              icon: const Icon(
+              icon: Icon(
                 Icons.arrow_back,
                 size: 20,
-                color: AppTheme.textSecondary,
+                color: context.appColors.textSecondary,
               ),
               onPressed: back,
             )
@@ -403,19 +406,19 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 16,
-                    color: AppTheme.textPrimary,
+                    color: context.appColors.textPrimary,
                   ),
                 ),
                 Text(
                   subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: AppTheme.textTertiary,
+                    color: context.appColors.textTertiary,
                   ),
                 ),
               ],
@@ -425,7 +428,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
             IconButton(
               visualDensity: VisualDensity.compact,
               tooltip: 'Back to navigation bar',
-              icon: const Icon(
+              icon: Icon(
                 Icons.picture_in_picture_alt,
                 size: 20,
                 color: Color(0xFF059669),
@@ -438,7 +441,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                 ? Icons.keyboard_arrow_down
                 : Icons.keyboard_arrow_up,
             size: 22,
-            color: AppTheme.textTertiary,
+            color: context.appColors.textTertiary,
           ),
         ],
       ),
@@ -494,8 +497,8 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
               spaceProvider.hasError
                   ? 'Could not load buildings — retry from the top bar.'
                   : 'No buildings available yet.',
-              style: const TextStyle(
-                color: AppTheme.textTertiary,
+              style: TextStyle(
+                color: context.appColors.textTertiary,
                 fontSize: 13,
               ),
             ),
@@ -732,7 +735,14 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                     selected: spaceProvider.selectedSpace?.buid == b.buid,
                     onTap: () =>
                         _selectPlace(spaceProvider, b, explicitTap: true),
-                    onDirections: () => spaceProvider.requestRouteToBuilding(b),
+                    onDirections: () {
+                      final r = _resolveRouteOriginForAction(destinationSpace: b);
+                      if (r.abort) return;
+                      spaceProvider.requestRouteToBuilding(
+                        b,
+                        routeOrigin: r.origin,
+                      );
+                    },
                   ),
                 );
               },
@@ -839,8 +849,17 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                 selected: true,
                 onTap: () =>
                     _selectAndFocusResult(spaceProvider, results.first),
-                onDirections: () =>
-                    _viewModel?.startDirectionsForPoi(results.first),
+                onDirections: () {
+                  final r = _resolveRouteOriginForAction(
+                    destinationPoi: results.first,
+                  );
+                  if (r.abort) return;
+                  _viewModel?.startDirectionsForPoi(
+                    results.first,
+                    routeOrigin: r.origin,
+                    notice: _showNotice,
+                  );
+                },
               ),
             ),
           )
@@ -872,8 +891,17 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                       buildingName: _buildingNameFor(spaceProvider, poi.buid),
                       selected: spaceProvider.selectedPoi?.puid == poi.puid,
                       onTap: () => _selectAndFocusResult(spaceProvider, poi),
-                      onDirections: () =>
-                          _viewModel?.startDirectionsForPoi(poi),
+                      onDirections: () {
+                        final r = _resolveRouteOriginForAction(
+                          destinationPoi: poi,
+                        );
+                        if (r.abort) return;
+                        _viewModel?.startDirectionsForPoi(
+                          poi,
+                          routeOrigin: r.origin,
+                          notice: _showNotice,
+                        );
+                      },
                     ),
                   );
                 },
@@ -1004,7 +1032,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                   color: AppTheme.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.apartment,
                   size: 22,
                   color: AppTheme.primary,
@@ -1019,10 +1047,10 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                       building.name,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
-                        color: AppTheme.textPrimary,
+                        color: context.appColors.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -1032,9 +1060,9 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
                           : (building.address ?? building.spaceType),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AppTheme.textTertiary,
+                        color: context.appColors.textTertiary,
                       ),
                     ),
                   ],
@@ -1049,7 +1077,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: AppTheme.textTertiary,
+            color: context.appColors.textTertiary,
           ),
         ),
         const SizedBox(height: 8),
@@ -1106,7 +1134,14 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
         label = 'Route Here';
         icon = Icons.directions;
         bg = AppTheme.primary;
-        onPressed = () => spaceProvider.requestRouteToBuilding(building);
+        onPressed = () {
+          final r = _resolveRouteOriginForAction(destinationSpace: building);
+          if (r.abort) return;
+          spaceProvider.requestRouteToBuilding(
+            building,
+            routeOrigin: r.origin,
+          );
+        };
         break;
     }
 
@@ -1118,7 +1153,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
             icon: Icon(icon, size: 18),
             label: Text(
               label,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: bg,
@@ -1216,7 +1251,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: AppTheme.textTertiary,
+            color: context.appColors.textTertiary,
           ),
         ),
         const SizedBox(height: 8),
@@ -1246,7 +1281,11 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
           onNavigate: () async {
             // "Route Here": calculate the route, then FIT THE ENTIRE ROUTE
             // into the available map area (camera refinement).
-            await spaceProvider.requestRouteToSelectedPoi();
+            final r = _resolveRouteOriginForAction(destinationPoi: poi);
+            if (r.abort) return;
+            await spaceProvider.requestRouteToSelectedPoi(
+              routeOrigin: r.origin,
+            );
             if (spaceProvider.hasActiveNavigationRoute) {
               _fitRouteBoundsIfAvailable(spaceProvider);
             }
@@ -1255,7 +1294,15 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
             spaceProvider.clearNavigationRoute();
             navController.terminateNavigation();
           },
-          onStartDirections: () => _viewModel?.startDirectionsForPoi(poi),
+          onStartDirections: () {
+            final r = _resolveRouteOriginForAction(destinationPoi: poi);
+            if (r.abort) return;
+            _viewModel?.startDirectionsForPoi(
+              poi,
+              routeOrigin: r.origin,
+              notice: _showNotice,
+            );
+          },
           onEndNavigation: () {
             navController.terminateNavigation();
             spaceProvider.clearNavigationRoute();
@@ -1264,6 +1311,7 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
           hasActiveRoute: spaceProvider.hasActiveNavigationRoute,
           isNavigating: navController.isActive,
           isRouteUnsupported: spaceProvider.isNavigationRouteUnsupported,
+          isManualOriginRoute: spaceProvider.isLastRouteManualOrigin,
           routeMessage: spaceProvider.hasActiveNavigationRoute
               ? (spaceProvider.isNavigationRoutePartial
                   ? (spaceProvider.navigationRouteWarning ??
@@ -1298,7 +1346,12 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
           gate: gate,
           onClose: () => spaceProvider.clearSelectedGate(),
           onNavigate: () async {
-            await spaceProvider.requestRouteToGate(gate);
+            final r = _resolveRouteOriginForAction(destinationGate: gate);
+            if (r.abort) return;
+            await spaceProvider.requestRouteToGate(
+              gate,
+              routeOrigin: r.origin,
+            );
             if (spaceProvider.hasActiveNavigationRoute) {
               _fitRouteBoundsIfAvailable(spaceProvider);
             }
@@ -1319,6 +1372,36 @@ class _CampusContentPanelState extends ConsumerState<CampusContentPanel>
         ),
       ],
     );
+  }
+
+  void _showNotice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Resolves the current route origin for a direct route action.
+  ///
+  /// Returns `abort: true` when the action should not be submitted (same
+  /// endpoint, invalid manual origin). For My Location, returns
+  /// `(origin: null, abort: false)` so existing GPS-capture behavior is preserved.
+  ({RouteOrigin? origin, bool abort}) _resolveRouteOriginForAction({
+    SpaceModel? destinationSpace,
+    PoiModel? destinationPoi,
+    CampusGate? destinationGate,
+  }) {
+    final origin = ref.read(directionOriginProvider);
+    final same = (destinationSpace != null && origin.isSameSpace(destinationSpace)) ||
+        (destinationPoi != null && origin.isSamePoi(destinationPoi)) ||
+        (destinationGate != null && origin.isSameGate(destinationGate));
+    if (same) {
+      _showNotice('Origin and destination are the same location.');
+      return (origin: null, abort: true);
+    }
+    final resolved = origin.resolveManualRouteOrigin(notice: _showNotice);
+    if (resolved.invalid) return (origin: null, abort: true);
+    return (origin: resolved.origin, abort: false);
   }
 
   void _fitRouteBoundsIfAvailable(SpaceViewModel spaceProvider) {
@@ -1369,9 +1452,9 @@ class _ServiceTile extends StatelessWidget {
         onTap: onTap,
         child: Container(
           decoration: BoxDecoration(
-            color: AppTheme.surface,
+            color: context.appColors.cardBackground,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: AppTheme.cardBorder),
+            border: Border.all(color: context.appColors.cardBorder),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           child: Column(
@@ -1391,17 +1474,17 @@ class _ServiceTile extends StatelessWidget {
                 label ?? category.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
+                  color: context.appColors.textPrimary,
                 ),
               ),
               Text(
                 '$count',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: AppTheme.textTertiary,
+                  color: context.appColors.textTertiary,
                 ),
               ),
             ],
@@ -1433,10 +1516,10 @@ class _BuildingResultCard extends StatelessWidget {
       opacity: selected ? 1.0 : 0.75,
       child: Container(
         decoration: BoxDecoration(
-          color: AppTheme.surface,
+          color: context.appColors.cardBackground,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: selected ? AppTheme.primary : AppTheme.cardBorder,
+            color: selected ? AppTheme.primary : context.appColors.cardBorder,
             width: selected ? 1.6 : 1,
           ),
         ),
@@ -1457,7 +1540,7 @@ class _BuildingResultCard extends StatelessWidget {
                         color: AppTheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(9),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.apartment,
                         size: 18,
                         color: AppTheme.primary,
@@ -1472,12 +1555,12 @@ class _BuildingResultCard extends StatelessWidget {
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14,
-                          color: AppTheme.textPrimary,
+                          color: context.appColors.textPrimary,
                         ),
                       ),
                     ),
                     if (selected)
-                      const Icon(
+                      Icon(
                         Icons.my_location,
                         size: 16,
                         color: AppTheme.primary,
@@ -1489,9 +1572,9 @@ class _BuildingResultCard extends StatelessWidget {
                   subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppTheme.textTertiary,
+                    color: context.appColors.textTertiary,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1500,8 +1583,8 @@ class _BuildingResultCard extends StatelessWidget {
                   height: 34,
                   child: ElevatedButton.icon(
                     onPressed: onDirections,
-                    icon: const Icon(Icons.directions, size: 16),
-                    label: const Text(
+                    icon: Icon(Icons.directions, size: 16),
+                    label: Text(
                       'Route Here',
                       style: TextStyle(fontSize: 13),
                     ),
@@ -1533,10 +1616,10 @@ class _ServiceScopeLine extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        const Icon(
+        Icon(
           Icons.filter_center_focus,
           size: 14,
-          color: AppTheme.textTertiary,
+          color: context.appColors.textTertiary,
         ),
         const SizedBox(width: 6),
         Flexible(
@@ -1544,10 +1627,10 @@ class _ServiceScopeLine extends StatelessWidget {
             'Scope: $label',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: AppTheme.textSecondary,
+              color: context.appColors.textSecondary,
             ),
           ),
         ),
@@ -1578,10 +1661,10 @@ class _ServiceResultCard extends StatelessWidget {
       opacity: selected ? 1.0 : 0.75,
       child: Container(
         decoration: BoxDecoration(
-          color: AppTheme.surface,
+          color: context.appColors.cardBackground,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: selected ? AppTheme.primary : AppTheme.cardBorder,
+            color: selected ? AppTheme.primary : context.appColors.cardBorder,
             width: selected ? 1.6 : 1,
           ),
           boxShadow: selected
@@ -1626,12 +1709,12 @@ class _ServiceResultCard extends StatelessWidget {
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 14,
-                          color: AppTheme.textPrimary,
+                          color: context.appColors.textPrimary,
                         ),
                       ),
                     ),
                     if (selected)
-                      const Icon(
+                      Icon(
                         Icons.my_location,
                         size: 16,
                         color: AppTheme.primary,
@@ -1643,9 +1726,9 @@ class _ServiceResultCard extends StatelessWidget {
                   [?buildingName, 'Floor ${poi.floorNumber}'].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppTheme.textTertiary,
+                    color: context.appColors.textTertiary,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1654,8 +1737,8 @@ class _ServiceResultCard extends StatelessWidget {
                   height: 40,
                   child: ElevatedButton.icon(
                     onPressed: onDirections,
-                    icon: const Icon(Icons.directions, size: 16),
-                    label: const Text(
+                    icon: Icon(Icons.directions, size: 16),
+                    label: Text(
                       'Directions',
                       style: TextStyle(fontSize: 13),
                     ),
@@ -1683,19 +1766,21 @@ class _SegmentedSwitch extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Container(
       decoration: BoxDecoration(
-        color: AppTheme.background,
+        color: context.appColors.scaffoldBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.cardBorder),
+        border: Border.all(color: context.appColors.cardBorder),
       ),
       child: Row(
         children: [
           _segment(
+            context,
             ref,
             CampusPanelTab.buildings,
             icon: Icons.location_city,
             label: 'Buildings',
           ),
           _segment(
+            context,
             ref,
             CampusPanelTab.services,
             icon: Icons.grid_view,
@@ -1707,6 +1792,7 @@ class _SegmentedSwitch extends ConsumerWidget {
   }
 
   Widget _segment(
+    BuildContext context,
     WidgetRef ref,
     CampusPanelTab value, {
     required IconData icon,
@@ -1731,7 +1817,7 @@ class _SegmentedSwitch extends ConsumerWidget {
               Icon(
                 icon,
                 size: 16,
-                color: active ? Colors.white : AppTheme.textSecondary,
+                color: active ? Colors.white : context.appColors.textSecondary,
               ),
               const SizedBox(width: 6),
               Flexible(
@@ -1742,7 +1828,7 @@ class _SegmentedSwitch extends ConsumerWidget {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: active ? Colors.white : AppTheme.textSecondary,
+                    color: active ? Colors.white : context.appColors.textSecondary,
                   ),
                 ),
               ),
@@ -1776,10 +1862,10 @@ class _FloorChip extends StatelessWidget {
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primary : AppTheme.surface,
+            color: isSelected ? AppTheme.primary : context.appColors.cardBackground,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: isSelected ? AppTheme.primary : AppTheme.cardBorder,
+              color: isSelected ? AppTheme.primary : context.appColors.cardBorder,
               width: isSelected ? 1.5 : 1.0,
             ),
           ),
@@ -1789,7 +1875,7 @@ class _FloorChip extends StatelessWidget {
               Icon(
                 isSelected ? Icons.check_circle : Icons.layers_outlined,
                 size: 14,
-                color: isSelected ? Colors.white : AppTheme.textSecondary,
+                color: isSelected ? Colors.white : context.appColors.textSecondary,
               ),
               const SizedBox(width: 6),
               Flexible(
@@ -1803,7 +1889,7 @@ class _FloorChip extends StatelessWidget {
                       fontWeight: isSelected
                           ? FontWeight.bold
                           : FontWeight.w500,
-                      color: isSelected ? Colors.white : AppTheme.textPrimary,
+                      color: isSelected ? Colors.white : context.appColors.textPrimary,
                     ),
                   ),
                 ),
@@ -1836,10 +1922,10 @@ class _PoiCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: isSelected
               ? AppTheme.primary.withValues(alpha: 0.08)
-              : AppTheme.surface,
+              : context.appColors.cardBackground,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: isSelected ? AppTheme.primary : AppTheme.cardBorder,
+            color: isSelected ? AppTheme.primary : context.appColors.cardBorder,
             width: isSelected ? 1.4 : 1,
           ),
         ),
@@ -1869,7 +1955,7 @@ class _PoiCard extends StatelessWidget {
                     fontWeight: isSelected ? FontWeight.w800 : FontWeight.w700,
                     fontSize: 11.5,
                     height: 1.12,
-                    color: AppTheme.textPrimary,
+                    color: context.appColors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -1882,7 +1968,7 @@ class _PoiCard extends StatelessWidget {
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                     color: isSelected
                         ? AppTheme.primary
-                        : AppTheme.textTertiary,
+                        : context.appColors.textTertiary,
                   ),
                 ),
               ],
@@ -1913,14 +1999,14 @@ class _InfoRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
       child: Row(
         children: [
-          Icon(icon, size: 16, color: AppTheme.textSecondary),
+          Icon(icon, size: 16, color: context.appColors.textSecondary),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: AppTheme.textTertiary,
+                color: context.appColors.textTertiary,
               ),
             ),
           ),
@@ -1952,10 +2038,10 @@ class _BuildingCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: isSelected
               ? AppTheme.primary.withValues(alpha: 0.08)
-              : AppTheme.surface,
+              : context.appColors.cardBackground,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: isSelected ? AppTheme.primary : AppTheme.cardBorder,
+            color: isSelected ? AppTheme.primary : context.appColors.cardBorder,
             width: isSelected ? 1.4 : 1,
           ),
         ),
@@ -1974,7 +2060,7 @@ class _BuildingCard extends StatelessWidget {
                     color: AppTheme.primary.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.apartment,
                     size: 14,
                     color: AppTheme.primary,
@@ -1989,7 +2075,7 @@ class _BuildingCard extends StatelessWidget {
                     fontWeight: isSelected ? FontWeight.w800 : FontWeight.w700,
                     fontSize: 11.5,
                     height: 1.12,
-                    color: AppTheme.textPrimary,
+                    color: context.appColors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -2002,7 +2088,7 @@ class _BuildingCard extends StatelessWidget {
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                     color: isSelected
                         ? AppTheme.primary
-                        : AppTheme.textTertiary,
+                        : context.appColors.textTertiary,
                   ),
                 ),
               ],
@@ -2076,18 +2162,18 @@ class _ArrowButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Material(
           color: Colors.white.withValues(alpha: 0.92),
-          shape: const CircleBorder(
-            side: BorderSide(color: AppTheme.cardBorder),
+          shape: CircleBorder(
+            side: BorderSide(color: context.appColors.cardBorder),
           ),
           elevation: 2,
           shadowColor: Colors.black26,
           child: InkWell(
-            customBorder: const CircleBorder(),
+            customBorder: CircleBorder(),
             onTap: onTap,
             child: SizedBox(
               width: 30,
               height: 30,
-              child: Icon(icon, size: 20, color: AppTheme.textSecondary),
+              child: Icon(icon, size: 20, color: context.appColors.textSecondary),
             ),
           ),
         ),
