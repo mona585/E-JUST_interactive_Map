@@ -10,6 +10,7 @@ import '../models/poi_model.dart';
 import '../models/quick_access_item.dart';
 import '../models/route_origin.dart';
 import '../models/space_model.dart';
+import '../datasources/anyplace_api_client.dart';
 import '../repositories/custom_route_repository.dart';
 import '../repositories/navigation_repository.dart';
 import '../repositories/poi_repository.dart';
@@ -70,6 +71,7 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
     SpaceRepository? repository,
     PoiRepository? poiRepository,
     NavigationRepository? navigationRepository,
+    AnyplaceApiClient? apiClient,
     this._locationProvider,
     CacheService? cacheService,
   }) :
@@ -88,6 +90,7 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
       selectedFloor: () => _selectedFloor,
       onSelectedSpaceRefresh: (space) => _selectedSpace = space,
       onSelectedPoiCleared: () => _selectedPoi = null,
+      apiClient: apiClient,
     );
 
     _searchIndex = CampusSearchIndex(
@@ -253,6 +256,22 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
       _routeCoordinator.navigationRouteWarning;
   String? get navigationDestinationPuid =>
       _routeCoordinator.navigationDestinationPuid;
+  RouteOriginMode? get lastRouteOriginMode =>
+      _routeCoordinator.lastRouteOriginMode;
+  @override
+  bool get isLastRouteManualOrigin =>
+      _routeCoordinator.isLastRouteManualOrigin;
+  String? get lastRouteOriginIdentity =>
+      _routeCoordinator.lastRouteOriginIdentity;
+  String? get lastRouteDestinationIdentity =>
+      _routeCoordinator.lastRouteDestinationIdentity;
+  bool isRouteCurrentFor({
+    required String originIdentity,
+    required String destinationIdentity,
+  }) => _routeCoordinator.isRouteCurrentFor(
+    originIdentity: originIdentity,
+    destinationIdentity: destinationIdentity,
+  );
 
   // ── Asset acquisition ──
 
@@ -267,6 +286,10 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
   /// Acquires POIs for the currently selected building and floor.
   Future<void> loadPoisForSelectedFloor({bool forceReload = false}) =>
       _assetLoader.loadPoisForSelectedFloor(forceReload: forceReload);
+
+  /// Acquires the floorplan image for the currently selected building/floor.
+  Future<void> loadFloorplanForSelectedFloor({bool forceReload = false}) =>
+      _assetLoader.loadFloorplanForSelectedFloor(forceReload: forceReload);
 
   /// True global wipe (app-level reset only: logout / storage clear).
   void resetAllRadiomaps() => _assetLoader.resetAllRadiomaps();
@@ -443,8 +466,9 @@ class SpaceViewModel extends ChangeNotifier implements NavigationRouteScope {
     }
     notifyListeners();
 
-    // Trigger POI acquisition for the selected floor
+    // Trigger POI and floorplan acquisition for the selected floor
     loadPoisForSelectedFloor();
+    loadFloorplanForSelectedFloor();
   }
 
   /// Clears the current floor selection and resets active RadioMap, Floorplan, and POIs.

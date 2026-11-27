@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/poi_model.dart';
+import '../models/route_origin.dart';
 import '../models/space_model.dart';
 import '../providers/panel_provider.dart';
 import '../viewmodels/navigation_view_model.dart';
@@ -75,7 +76,15 @@ class CampusContentPanelViewModel extends ChangeNotifier {
   }
 
   /// Multi-step navigation start flow (moved from the View).
-  Future<void> startDirectionsForPoi(PoiModel poi) async {
+  ///
+  /// When the route was calculated with a manual origin (remote route preview),
+  /// active GPS turn-by-turn navigation is not started because the device is not
+  /// physically at the selected origin. The route preview remains visible.
+  Future<void> startDirectionsForPoi(
+    PoiModel poi, {
+    RouteOrigin? routeOrigin,
+    void Function(String message)? notice,
+  }) async {
     if (navigationViewModel.isActive) {
       await navigationViewModel.retargetDestination(poi);
       return;
@@ -87,15 +96,30 @@ class CampusContentPanelViewModel extends ChangeNotifier {
       // ignore: avoid_print
       print('[CampusPanel] destination chain failed: $e');
     }
-    if (!spaceViewModel.hasActiveNavigationRoute) {
-      await spaceViewModel.requestRouteToSelectedPoi();
+    final originIdentity = routeOrigin?.identityKey ?? 'my_location';
+    final destinationIdentity = 'poi:${poi.puid}';
+    final routeCurrent = spaceViewModel.isRouteCurrentFor(
+      originIdentity: originIdentity,
+      destinationIdentity: destinationIdentity,
+    );
+    if (!routeCurrent) {
+      await spaceViewModel.requestRouteToSelectedPoi(
+        routeOrigin: routeOrigin,
+      );
     }
     navigationViewModel.startRoutePreview(
       destinationPuid: poi.puid,
       destinationSpace: spaceViewModel.selectedSpace!,
     );
-    navigationViewModel.startActiveNavigation();
-    navigationViewModel.resumeFollowMode();
+    if (spaceViewModel.isLastRouteManualOrigin) {
+      notice?.call(
+        'Route preview shown from the selected origin. Live GPS turn-by-turn '
+        'navigation uses My Current Location.',
+      );
+    } else {
+      navigationViewModel.startActiveNavigation();
+      navigationViewModel.resumeFollowMode();
+    }
     onNavPanelOpenChanged?.call(false);
   }
 
