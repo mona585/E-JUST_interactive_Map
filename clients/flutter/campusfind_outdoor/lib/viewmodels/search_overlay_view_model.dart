@@ -45,16 +45,17 @@ class SearchOverlayViewModel extends ChangeNotifier {
   /// Whether the "Choose origin" picker is active.
   bool get pickingFrom => _pickingFrom;
 
-  /// Results for the destination picker. Outdoor-only scope: buildings only.
-  /// Rooms, floors, Indoor POIs and services are never returned.
+  /// Results for the destination picker. Buildings and supported POIs are
+  /// eligible; floors are excluded. The same search infrastructure is reused
+  /// for both endpoints.
   List<SearchResult> get destinationResults =>
-      _searchService.query(_query, spacesOnly: true);
+      _searchService.query(_query, includeSpacesAndPois: true);
 
-  /// Results for the origin picker. Outdoor-only scope: buildings only
-  /// (milestone: the user may use a building as the routing start point).
-  /// Rooms, floors, Indoor POIs and services are never returned.
+  /// Results for the origin picker. Buildings and supported POIs are eligible;
+  /// floors are excluded. The user may pick My Location (default), a building,
+  /// or a supported POI as the routing origin.
   List<SearchResult> get originResults =>
-      _searchService.query(_query, spacesOnly: true);
+      _searchService.query(_query, includeSpacesAndPois: true);
 
   /// Updates the query and notifies listeners.
   void setQuery(String value) {

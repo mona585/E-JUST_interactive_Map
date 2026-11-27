@@ -211,6 +211,10 @@ class SearchService {
   /// [spacesOnly] — when true, restricts results to buildings (space entities)
   /// only. Outdoor-only search scope: rooms, floors, Indoor POIs and services
   /// are never returned.
+  ///
+  /// [includeSpacesAndPois] — when true, returns buildings and POIs but excludes
+  /// floors. Used by the From/To search overlay so users can select supported
+  /// building/POI endpoints while keeping floor entities out of routing search.
   List<SearchResult> query(
     String rawQuery, {
     EntityCategory? category,
@@ -218,6 +222,7 @@ class SearchService {
     int limit = 15,
     bool includeSpacesAndFloors = false,
     bool spacesOnly = false,
+    bool includeSpacesAndPois = false,
   }) {
     final q = rawQuery.toLowerCase().trim();
     final scored = <(_SearchableItem, int)>[];
@@ -225,6 +230,8 @@ class SearchService {
     for (final item in _items) {
       if (spacesOnly) {
         if (item.entityType != 'space') continue;
+      } else if (includeSpacesAndPois) {
+        if (item.entityType != 'space' && item.entityType != 'poi') continue;
       } else if (item.entityType != 'poi' && !includeSpacesAndFloors) {
         continue;
       }

@@ -7,12 +7,12 @@ import '../models/poi_model.dart';
 import '../providers/directions_provider.dart';
 import '../providers/providers.dart';
 import '../providers/search_provider.dart';
-import '../viewmodels/space_view_model.dart';
 import '../utils/category_deriver.dart';
 import '../viewmodels/search_overlay_view_model.dart';
+import '../viewmodels/space_view_model.dart';
 import '../widgets/search_result_card.dart';
 
-/// Full-screen From/To search overlay (UI/UX REDESIGN PHASE 2).
+/// Full-screen From/To search overlay (UI/UX REDESIGN PHASE 2 + 3 polish).
 ///
 /// Independent from the bottom dynamic content area: opening, typing, or
 /// dismissing this route never mutates panel state. Selecting a `To` result
@@ -51,20 +51,20 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
     if (mounted) setState(() {});
   }
 
-  /// Opens the origin picker AND focuses the shared search field.
-  ///
-  /// BUG 1: this is the missing piece of the tap path. The origin picker and
-  /// the destination search share ONE text field; while picking an origin the
-  /// field used to be disabled (`enabled: !pickingFrom`), so the picker opened
-  /// with no way to type — "no usable search field". The field is now always
-  /// enabled and is focused on entry (after the frame that re-enables it).
-  void _beginPickingOrigin() {
-    _viewModel.beginPickingOrigin();
+  void _focusSearch() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _viewModel.pickingFrom) {
-        _searchFocusNode.requestFocus();
-      }
+      if (mounted) _searchFocusNode.requestFocus();
     });
+  }
+
+  void _beginPickingOrigin({bool focus = true}) {
+    _viewModel.beginPickingOrigin();
+    if (focus) _focusSearch();
+  }
+
+  void _beginPickingDestination({bool focus = true}) {
+    _viewModel.endPickingOrigin();
+    if (focus) _focusSearch();
   }
 
   void _clearSearch() {
@@ -79,7 +79,6 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
     } else if (result.space != null) {
       endpoint = TripEndpoint.space(result.space!);
     } else if (result.floor != null) {
-      // A floor cannot be routed to directly — resolve to its building.
       final space = provider.Provider.of<SpaceViewModel>(
         context,
         listen: false,
@@ -96,7 +95,6 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
     );
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
-    // Close the overlay FIRST; all remaining work uses captured collaborators.
     navigator.pop();
 
     await executeDirections(
@@ -112,12 +110,14 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
   void _chooseOrigin(TripEndpoint endpoint) {
     ref.read(directionOriginProvider.notifier).state = endpoint;
     _viewModel.endPickingOrigin();
+    _clearSearch();
+    _focusSearch();
   }
 
   void _swapEndpoints() {
     final origin = ref.read(directionOriginProvider);
     final destination = ref.read(directionDestinationProvider);
-    if (!origin.isPoi || destination == null) return;
+    if (origin.isMyLocation || destination == null) return;
     ref.read(directionOriginProvider.notifier).state = destination;
     ref.read(directionDestinationProvider.notifier).state = origin;
     setState(() {});
@@ -126,8 +126,10 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
   @override
   Widget build(BuildContext context) {
     final vm = _viewModel;
-    final query = vm.query;
     final origin = ref.watch(directionOriginProvider);
+    final destination = ref.watch(directionDestinationProvider);
+    final activeIsOrigin = vm.pickingFrom;
+    final canSwap = !origin.isMyLocation && destination != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -142,119 +144,155 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
         ),
         title: Text(
           vm.pickingFrom ? 'Choose origin' : 'Where to?',
-          style: const TextStyle(fontSize: 18),
+          style: TextStyle(fontSize: 18),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Swap From and To',
-            onPressed: _swapEndpoints,
-            icon: Icon(
-              Icons.swap_vert,
-              color:
-                  origin.isPoi &&
-                      ref.watch(directionDestinationProvider) != null
-                  ? AppTheme.primary
-                  : AppTheme.textTertiary,
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
       ),
       body: Column(
         children: [
-          // ── From row ──
-          InkWell(
-            onTap: _beginPickingOrigin,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              decoration: BoxDecoration(
-                color: vm.pickingFrom
-                    ? AppTheme.primary.withValues(alpha: 0.05)
-                    : Colors.transparent,
-                border: Border(bottom: BorderSide(color: AppTheme.cardBorder)),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    origin.isMyLocation ? Icons.my_location : Icons.place,
-                    size: 20,
-                    color: origin.isMyLocation
-                        ? AppTheme.textSecondary
-                        : AppTheme.primary,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'From',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textTertiary,
-                          ),
-                        ),
-                        Text(
-                          origin.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: origin.isMyLocation
-                                ? AppTheme.textPrimary
-                                : AppTheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (vm.pickingFrom)
-                    TextButton(
-                      onPressed: vm.endPickingOrigin,
-                      child: const Text('Cancel'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-
-          // ── Shared search field ──
-          // One field drives BOTH the destination search and the origin
-          // picker (the results area switches on `pickingFrom`). It must stay
-          // ENABLED in origin mode — a disabled field left the origin picker
-          // with no way to search for a building.
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-            child: TextField(
-              controller: _controller,
-              focusNode: _searchFocusNode,
-              onChanged: vm.setQuery,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: vm.pickingFrom
-                    ? 'Search buildings for origin…'
-                    : 'Search buildings…',
-                prefixIcon: const Icon(
-                  Icons.search,
-                  size: 22,
-                  color: AppTheme.textTertiary,
-                ),
-                suffixIcon: query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(
-                          Icons.close,
-                          size: 20,
-                          color: AppTheme.textTertiary,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 10),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        origin.isMyLocation
+                            ? Icons.my_location
+                            : Icons.trip_origin,
+                        size: 18,
+                        color: activeIsOrigin
+                            ? AppTheme.primary
+                            : context.appColors.textTertiary,
+                      ),
+                      Container(
+                        width: 1.5,
+                        height: 34,
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        decoration: BoxDecoration(
+                          color: context.appColors.cardBorder.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                        onPressed: _clearSearch,
-                      )
-                    : null,
-              ),
+                      ),
+                      Icon(
+                        Icons.place_rounded,
+                        size: 20,
+                        color: !activeIsOrigin
+                            ? AppTheme.primary
+                            : context.appColors.textTertiary,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _EndpointField(
+                        label: 'Start point',
+                        value: origin.label,
+                        active: activeIsOrigin,
+                        isPlaceholder: false,
+                        isManual: !origin.isMyLocation,
+                        onTap: _beginPickingOrigin,
+                        controller: activeIsOrigin ? _controller : null,
+                        focusNode: activeIsOrigin ? _searchFocusNode : null,
+                        onChanged: activeIsOrigin ? vm.setQuery : null,
+                        hintText: 'Search buildings or places for origin…',
+                        onClearQuery: activeIsOrigin ? _clearSearch : null,
+                        trailing: activeIsOrigin
+                            ? TextButton(
+                                onPressed: vm.endPickingOrigin,
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  minimumSize: const Size(0, 36),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text('Cancel'),
+                              )
+                            : (!origin.isMyLocation
+                                  ? IconButton(
+                                      tooltip: 'Reset to My Location',
+                                      icon: Icon(
+                                        Icons.close,
+                                        size: 20,
+                                        color: context.appColors.textTertiary,
+                                      ),
+                                      onPressed: () => _chooseOrigin(
+                                        const TripEndpoint.myLocation(),
+                                      ),
+                                    )
+                                  : Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                      color: context.appColors.textTertiary,
+                                    )),
+                      ),
+                      const SizedBox(height: 10),
+                      _EndpointField(
+                        label: 'Destination',
+                        value: destination?.label ?? 'Select destination',
+                        active: !activeIsOrigin,
+                        isPlaceholder: destination == null,
+                        isManual:
+                            destination != null && !destination.isMyLocation,
+                        onTap: _beginPickingDestination,
+                        controller: !activeIsOrigin ? _controller : null,
+                        focusNode: !activeIsOrigin ? _searchFocusNode : null,
+                        onChanged: !activeIsOrigin ? vm.setQuery : null,
+                        hintText: 'Search buildings or places…',
+                        onClearQuery: !activeIsOrigin ? _clearSearch : null,
+                        trailing: destination != null
+                            ? IconButton(
+                                tooltip: 'Clear destination',
+                                icon: Icon(
+                                  Icons.close,
+                                  size: 20,
+                                  color: context.appColors.textTertiary,
+                                ),
+                                onPressed: () => ref
+                                    .read(
+                                      directionDestinationProvider.notifier,
+                                    )
+                                    .state = null,
+                              )
+                            : Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: context.appColors.textTertiary,
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 4),
+                  child: IconButton(
+                    tooltip: 'Swap From and To',
+                    onPressed: canSwap ? _swapEndpoints : null,
+                    style: IconButton.styleFrom(
+                      backgroundColor: canSwap
+                          ? AppTheme.primary.withValues(alpha: 0.08)
+                          : Colors.transparent,
+                    ),
+                    icon: Icon(
+                      Icons.swap_vert_rounded,
+                      color:
+                          canSwap ? AppTheme.primary : context.appColors.textTertiary,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
 
+          const SizedBox(height: 4),
           Expanded(child: _buildResults(origin)),
         ],
       ),
@@ -268,34 +306,17 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
     final results = vm.destinationResults;
 
     if (results.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.search_off,
-              size: 48,
-              color: AppTheme.textTertiary.withValues(alpha: 0.3),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              vm.query.isNotEmpty
-                  ? 'No results match your search'
-                  : vm.searchService.isSyncing
-                  ? 'Loading places…'
-                  : 'Type a place or pick a suggestion',
-              style: const TextStyle(
-                color: AppTheme.textTertiary,
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
+      return _EmptySearchState(
+        icon: Icons.search_off,
+        message: vm.query.isNotEmpty
+            ? 'No results match your search'
+            : vm.searchService.isSyncing
+                ? 'Loading places…'
+                : 'Type a place or pick a suggestion',
       );
     }
 
     if (vm.query.isEmpty) {
-      // OPTIONAL recommendations — plain typing always works without them.
       return ListView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         children: [
@@ -306,7 +327,7 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: AppTheme.textTertiary,
+              color: context.appColors.textTertiary,
             ),
           ),
           const SizedBox(height: 8),
@@ -329,14 +350,16 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
   Widget _buildOriginPicker() {
     final vm = _viewModel;
     final results = vm.originResults;
+    final origin = ref.watch(directionOriginProvider);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       children: [
         _EndpointTile(
           icon: Icons.my_location,
           title: 'My Location',
           subtitle: 'Use current device location',
+          selected: origin.isMyLocation,
           onTap: () => _chooseOrigin(const TripEndpoint.myLocation()),
         ),
         const SizedBox(height: 8),
@@ -346,11 +369,11 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
             child: Text(
               vm.query.isEmpty
                   ? vm.searchService.isSyncing
-                        ? 'Loading buildings…'
-                        : 'Type a building name to use as your start point'
-                  : 'No matching building found',
-              style: const TextStyle(
-                color: AppTheme.textTertiary,
+                        ? 'Loading places…'
+                        : 'Type a building or place name to use as your start point'
+                  : 'No matching building or place found',
+              style: TextStyle(
+                color: context.appColors.textTertiary,
                 fontSize: 13,
               ),
             ),
@@ -362,9 +385,189 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
                 icon: Icons.apartment,
                 title: r.name,
                 subtitle: r.subtitle,
+                selected: origin.space?.buid == r.space!.buid,
                 onTap: () => _chooseOrigin(TripEndpoint.space(r.space!)),
+              )
+            else if (r.poi != null)
+              _EndpointTile(
+                icon: Icons.place,
+                title: r.name,
+                subtitle: r.subtitle,
+                selected: origin.poi?.puid == r.poi!.puid,
+                onTap: () => _chooseOrigin(TripEndpoint.poi(r.poi!)),
               ),
       ],
+    );
+  }
+}
+
+class _EndpointField extends StatelessWidget {
+  const _EndpointField({
+    required this.label,
+    required this.value,
+    required this.active,
+    required this.isPlaceholder,
+    required this.isManual,
+    required this.onTap,
+    required this.trailing,
+    this.controller,
+    this.focusNode,
+    this.onChanged,
+    this.hintText,
+    this.onClearQuery,
+  });
+
+  final String label;
+  final String value;
+  final bool active;
+  final bool isPlaceholder;
+  final bool isManual;
+  final VoidCallback onTap;
+  final Widget trailing;
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+  final ValueChanged<String>? onChanged;
+  final String? hintText;
+  final VoidCallback? onClearQuery;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final borderColor = active
+        ? AppTheme.primary
+        : context.appColors.cardBorder.withValues(alpha: 0.7);
+    final bgColor = active
+        ? AppTheme.primary.withValues(alpha: 0.07)
+        : theme.colorScheme.surfaceContainerLowest.withValues(
+            alpha: theme.brightness == Brightness.dark ? 0.35 : 0.9,
+          );
+    final editing = active && controller != null;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 10),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: borderColor,
+            width: active ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.4,
+                      color: active ? AppTheme.primary : context.appColors.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  if (editing)
+                    TextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      onChanged: onChanged,
+                      textInputAction: TextInputAction.search,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: context.appColors.textPrimary,
+                      ),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        filled: false,
+                        contentPadding: EdgeInsets.zero,
+                        hintText: hintText,
+                        hintStyle: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: context.appColors.textTertiary,
+                        ),
+                        suffixIcon: controller!.text.isNotEmpty
+                            ? IconButton(
+                                icon: Icon(
+                                  Icons.close,
+                                  size: 18,
+                                  color: context.appColors.textTertiary,
+                                ),
+                                onPressed: onClearQuery,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                tooltip: 'Clear search',
+                              )
+                            : null,
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                      ),
+                    )
+                  else
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: isPlaceholder
+                            ? context.appColors.textTertiary
+                            : (isManual ? AppTheme.primary : context.appColors.textPrimary),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            trailing,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptySearchState extends StatelessWidget {
+  const _EmptySearchState({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 48,
+            color: context.appColors.textTertiary.withValues(alpha: 0.3),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            style: TextStyle(color: context.appColors.textTertiary, fontSize: 14),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -402,7 +605,7 @@ class _RecentSection extends ConsumerWidget {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: AppTheme.textTertiary,
+                color: context.appColors.textTertiary,
               ),
             ),
             const SizedBox(height: 8),
@@ -459,23 +662,28 @@ class _EndpointTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.selected = false,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
+    final borderColor = selected ? AppTheme.primary : context.appColors.cardBorder;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: AppTheme.surface,
+        color: selected
+            ? AppTheme.primary.withValues(alpha: 0.06)
+            : context.appColors.cardBackground,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: AppTheme.cardBorder),
+          side: BorderSide(color: borderColor, width: selected ? 1.4 : 1),
         ),
         child: ListTile(
           leading: Icon(icon, size: 20, color: AppTheme.primary),
@@ -483,18 +691,22 @@ class _EndpointTile extends StatelessWidget {
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 15,
+              color: selected ? AppTheme.primary : context.appColors.textPrimary,
+            ),
           ),
           subtitle: Text(
             subtitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: AppTheme.textTertiary),
+            style: TextStyle(fontSize: 12, color: context.appColors.textTertiary),
           ),
-          trailing: const Icon(
-            Icons.chevron_right,
+          trailing: Icon(
+            selected ? Icons.check_circle : Icons.chevron_right,
             size: 18,
-            color: AppTheme.textTertiary,
+            color: selected ? AppTheme.primary : context.appColors.textTertiary,
           ),
           onTap: onTap,
         ),

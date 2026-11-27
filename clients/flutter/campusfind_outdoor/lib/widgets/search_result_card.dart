@@ -72,9 +72,9 @@ class SearchResultCard extends ConsumerWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: AppTheme.surface,
+        color: context.appColors.cardBackground,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.cardBorder),
+        border: Border.all(color: context.appColors.cardBorder),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -100,17 +100,17 @@ class SearchResultCard extends ConsumerWidget {
                     Text(result.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 15,
-                            color: AppTheme.textPrimary)),
+                            color: context.appColors.textPrimary)),
                     const SizedBox(height: 2),
                     Text(
                         _entityLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 13, color: AppTheme.textTertiary)),
+                        style: TextStyle(
+                            fontSize: 13, color: context.appColors.textTertiary)),
                   ],
                 ),
               ),
